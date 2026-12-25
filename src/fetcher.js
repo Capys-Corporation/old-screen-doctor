@@ -71,7 +71,7 @@ function request(url, { headers = {}, allowPrivate = false, timeout = 30000, met
     }, (res) => {
       const parts = [];
       let size = 0;
-      res.on('data', (d) => { size += d.length; if (size > MAX_FILE) req.destroy(new Error('File is larger than 40 MB')); else parts.push(d); });
+      res.on('data', (d) => { clock.refresh(); size += d.length; if (size > MAX_FILE) req.destroy(new Error('File is larger than 40 MB')); else parts.push(d); });
       res.on('error', no);
       res.on('end', () => {
         clearTimeout(clock);
@@ -80,7 +80,11 @@ function request(url, { headers = {}, allowPrivate = false, timeout = 30000, met
         ok({ status: res.statusCode, rawHeaders: res.rawHeaders, headers: res.headers, body });
       });
     });
-    const clock = setTimeout(() => req.destroy(new Error(`No answer in ${timeout / 1000} s`)), timeout);
+    // Silence ends a request, not slowness: every piece that arrives starts the clock again. Nothing may take longer than four times that.
+    const stop = () => req.destroy(new Error(`No answer in ${timeout / 1000} s`));
+    const clock = setTimeout(stop, timeout);
+    const end = setTimeout(stop, timeout * 4);
+    req.on('close', () => { clearTimeout(clock); clearTimeout(end); });
     req.on('error', (e) => { clearTimeout(clock); no(new Error(reason(e), { cause: e })); });
     req.end();
   });

@@ -122,7 +122,7 @@ async function intercept(cdp, handle) {
  * @param {string} [o.before] script that runs before the page's own scripts
  * @param {Map} [o.cache] files already fetched, shared between runs so that each file is asked for once
  */
-export async function openPage(browser, url, { width = 1920, height = 1080, userAgent, allowPrivate = false, translate, before, cache = new Map(), patience = 40000, settle = 1500 } = {}) {
+export async function openPage(browser, url, { width = 1920, height = 1080, userAgent, allowPrivate = false, translate, before, cache = new Map(), patience = 120000, settle = 1500 } = {}) {
   let r = await fetch(`http://127.0.0.1:${browser.port}/json/new?about:blank`, { method: 'PUT' });
   if (!r.ok) r = await fetch(`http://127.0.0.1:${browser.port}/json/new?about:blank`);
   const target = await r.json();
@@ -199,10 +199,14 @@ export async function openPage(browser, url, { width = 1920, height = 1080, user
   cdp.send('Page.navigate', { url }, patience).catch((e) => { seen.navigation = e.message; });
   while (Date.now() - started < patience) {
     await wait(100);
-    if (loaded && pending === 0 && Date.now() - lastChange > settle) break;
+    const quiet = Date.now() - lastChange;
+    // Files that make the page are waited for. A film, a live feed or a counter may stay open for ever, so those are not.
+    const needed = [...onTheWay].some((w) => ['Document', 'Script', 'Stylesheet'].includes(w.kind));
+    if (loaded && quiet > settle && (pending === 0 || (!needed && quiet > settle + 3000))) break;
   }
-  seen.waitedTooLong = !(loaded && pending === 0);
-  seen.failed.push(...onTheWay);
+  const late = [...onTheWay].filter((w) => ['Document', 'Script', 'Stylesheet'].includes(w.kind));
+  seen.waitedTooLong = !loaded || late.length > 0;
+  seen.failed.push(...late);
   const main = seen.failed.find((f) => f.url === url.split('#')[0] || f.url === `${url}/`);
   if (seen.files.size === 0 && main) { over = true; cdp.close(); throw new Error(`The page could not be fetched: ${main.waiting ? `no answer in ${patience / 1000} seconds` : main.error ?? `answer ${main.status}`}`); }
   // Text of scripts that are written inside the page or made while it runs.

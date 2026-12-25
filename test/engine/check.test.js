@@ -164,6 +164,15 @@ test('a blank page whose script did not arrive is not blamed on age and nothing 
   assert.equal(result.summary.likelyWrong, 0);
 });
 
+test('a live feed that never ends does not hold the page up', async (t) => {
+  const s = createServer((q, r) => (q.url === '/' ? r.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><h1>Good morning</h1><script>new EventSource("/feed")</script>') : r.writeHead(200, { 'content-type': 'text/event-stream' }).write('data: 1\n\n')));
+  await new Promise((ok) => s.listen(0, '127.0.0.1', ok)); t.after(() => { s.closeAllConnections(); s.close(); });
+  const start = Date.now();
+  const { result } = await check(`http://127.0.0.1:${s.address().port}/`, { screen, sandbox, wait: 1 });
+  assert.deepEqual([result.complete, result.drawn, result.findings.length], [true, true, 0]);
+  assert.ok(Date.now() - start < 15000);
+});
+
 test('a fault that comes a little later is still seen', async (t) => {
   const s = createServer((q, r) => r.writeHead(q.url === '/' ? 200 : 404, { 'content-type': 'text/html' }).end('<!doctype html><h1>Good morning</h1><script>setTimeout(function () { document.createElement("canvas").getContext("2d").roundRect(0, 0, 1, 1, 1); }, 2000)</script>'));
   await new Promise((ok) => s.listen(0, '127.0.0.1', ok)); t.after(() => { s.closeAllConnections(); s.close(); });

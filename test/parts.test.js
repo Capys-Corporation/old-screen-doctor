@@ -49,6 +49,19 @@ test('says why a file did not arrive, also when Node gives a bundle of errors', 
   await assert.rejects(get('http://127.0.0.1:9/'), /nothing answers/);
 });
 
+test('a slow file is waited for, a silent one is not', async (t) => {
+  const s = http.createServer(async (q, r) => {
+    r.writeHead(200);
+    if (q.url === '/silent') return r.write('a');
+    for (let i = 0; i < 6; i++) { r.write('a'); await new Promise((ok) => setTimeout(ok, 100)); }
+    return r.end();
+  });
+  await new Promise((ok) => s.listen(0, '127.0.0.1', ok)); t.after(() => { s.closeAllConnections(); s.close(); });
+  const at = `http://127.0.0.1:${s.address().port}`;
+  assert.equal((await get(`${at}/slow`, { timeout: 300 })).body.length, 6);
+  await assert.rejects(get(`${at}/silent`, { timeout: 300 }), /No answer/);
+});
+
 test('unpacks a compressed answer and does not follow a redirect by itself', async (t) => {
   const s = http.createServer((q, r) => (q.url === '/go' ? r.writeHead(302, { location: '/x' }).end() : r.writeHead(200, { 'content-encoding': 'gzip', 'content-type': 'text/plain' }).end(gzipSync('good morning'))));
   await new Promise((ok) => s.listen(0, '127.0.0.1', ok)); t.after(() => s.close());

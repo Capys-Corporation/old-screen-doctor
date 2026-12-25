@@ -79,6 +79,10 @@ It is also an [MCP](https://modelcontextprotocol.io) server, so an assistant can
 
 It has three tools: `check_page`, `check_script` (instant, no browser needed) and `list_screens`. It opens public pages, folders and `localhost`. Other addresses on your own network are refused, unless you set `OLD_SCREEN_DOCTOR_ALLOW_PRIVATE=1` for it.
 
+## What it found on our own sites
+
+On 25 December 2026 it opened eleven of our own websites as a 2019 TV would. **One stayed completely blank**, and with translated files it drew. Five more drew, but had scripts that did not run or stopped halfway, and on two of those we saw parts missing. Five had nothing likely wrong.
+
 ## Which TVs
 
 A TV keeps the browser engine it was sold with, so a 2019 TV still has a browser from 2017.

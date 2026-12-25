@@ -65,6 +65,14 @@ olderThan(92)('a missing built-in: blank, named, and proved with a stand-in', as
   assert.equal(find(r, 'script-refused'), undefined);
 });
 
+olderThan(110)('a built-in from 2023 is found in every engine we have', async () => {
+  const r = await run('newer');
+  assert.equal(r.drawn, false);
+  assert.equal(r.proof.drew, true);
+  assert.match(find(r, 'missing-built-in').title, /toSorted\(\)/);
+  assert.match(find(r, 'missing-built-in').detail, /Chrome 110/);
+});
+
 olderThan(64)('import.meta in a module: blank, named and proved', async () => {
   const r = await run('module');
   assert.equal(r.drawn, false);

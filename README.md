@@ -110,7 +110,7 @@ Samsung, LG, Google, Chrome, Chromium and Ubuntu are names of their owners. We u
 
 An old browser has known security holes, so **only open pages that you own, or that the owner lets you test, and that you trust**. This is what protects you, and where it stops:
 
-- **The old browser has no network.** Linux gives it a box of its own without any connection, and it also keeps its own sandbox. A separate part of this tool fetches the files and hands them over. Only the browser's filter for system calls is off in the versions before 100, because that filter stops them on today's Linux.
+- **The old browser has no network.** Linux gives it a box of its own without any connection, and it also keeps its own sandbox. A separate part of this tool fetches the files and hands them over. Only the browser's filter for system calls is off in the versions before 100, because that filter stops them on today's Linux. The box is about the network only: a serious hole in an old browser could still reach the files of the person who runs it.
 - **A page cannot use this tool to look around in your network.** A public page gets no private addresses, also not after a redirect. When you test a folder or a local address, only that one site may be private. If your page needs a second one, name it: `--also-allow http://localhost:3000`. Behind a proxy it is the proxy that looks names up, so there the proxy has the last word.
 - **It only reads.** Requests that send data, such as a form, are stopped and mentioned in the answer.
 - **Every downloaded browser must match the fingerprint** in [`src/engines.js`](src/engines.js) before it is opened. After that it stays in `~/.cache/old-screen-doctor`, where only you can change it.

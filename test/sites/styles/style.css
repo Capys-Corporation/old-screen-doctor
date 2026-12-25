@@ -1,0 +1,8 @@
+:root { --roomy: clamp(20px, 4vw, 80px); --plain: 40px; }
+body { margin: 0; padding: 40px; padding: var(--roomy); font: 32px/1.5 sans-serif; background: #fff; color: #222; }
+h1 { font-size: 60px; font-size: clamp(40px, 6vw, 96px); margin: 0; }
+.row { display: flex; gap: 24px; }
+.row a:focus-visible, .row a:hover { outline: 4px solid; }
+p { inset: 0; padding: var(--plain); }
+@supports (display: grid) and (gap: 1px) { p { aspect-ratio: 1; } }
+nav { -webkit-box-shadow: none; colour: red; }

@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { checkStyles, declarationSince, fillVars, readStyles } from '../src/styles.js';
+
+test('fills in variables, fallbacks and variables inside variables', () => {
+  const vars = new Map([['--a', '10px'], ['--b', 'var(--a)'], ['--loop', 'var(--loop)']]);
+  assert.equal(fillVars('calc(var(--b) + 1px)', vars), 'calc(10px + 1px)');
+  assert.equal(fillVars('var(--none, clamp(1px, 2px, 3px))', vars), 'clamp(1px, 2px, 3px)');
+  assert.equal(fillVars('var(--none, var(--a))', vars), '10px');
+  assert.equal(fillVars('var(--none)', vars), null);
+  assert.equal(fillVars('var(--loop)', vars), null);
+  assert.equal(fillVars('var(--a', vars), null);
+});
+
+test('names the version for properties and functions', () => {
+  assert.equal(declarationSince('inset', '0'), 87);
+  assert.equal(declarationSince('width', 'clamp(1px, 2vw, 3px)'), 79);
+  assert.equal(declarationSince('colour', 'red'), undefined);
+});
+
+test('leaves font and animation blocks out and survives a broken file', () => {
+  const r = readStyles([{ url: 'a', text: '@font-face{font-display:swap}@keyframes x{to{inset:0}}p{color:red}' }, { url: 'b', text: 'p{color:red' }, { url: 'c', text: 'p{color:red}}}' }]);
+  assert.equal(r.rules.filter((x) => x.url === 'a').length, 1);
+  assert.equal(r.unreadable.length, 2);
+});
+
+/** A stand-in engine: understands what the test says it does. */
+const engine = (no, { selectors = {}, conditions = {} } = {}) => ({ run: async (_, q) => ({
+  total: 10, pairs: q.pairs.map(([p, v]) => !no.some((n) => p === n || v.includes(n))), conditions: q.conditions.map((c) => conditions[c[1]] ?? true),
+  selectors: q.selectors.map((s) => ({ ok: true, count: 2, gap: 0, sample: '', ...selectors[s] })),
+}) });
+const run = async (css, no, more) => (await checkStyles(engine(no, more), [{ url: 'a', text: css }], 63)).found;
+
+test('is quiet when an older value stands next to the new one', async () => {
+  assert.deepEqual(await run('h1{width:60px;width:clamp(1px,2vw,3px)}', ['clamp(']), []);
+  assert.equal((await run('h1{width:clamp(1px,2vw,3px)}', ['clamp(']))[0].name, 'clamp()');
+});
+
+test('sees that an older value does not help when the new one uses var()', async () => {
+  const [f] = await run(':root{--w:clamp(1px,2vw,3px)}h1{width:60px;width:var(--w)}', ['clamp(']);
+  assert.equal(f.name, 'clamp()');
+  assert.equal(f.beatsFallback, true);
+});
+
+test('skips styles that are not in use, vendor styles and typing mistakes', async () => {
+  assert.deepEqual(await run('@supports (inset:0){h1{inset:0}}h1{-webkit-foo:1;colour:red}', ['inset', '-webkit-foo', 'colour'], { conditions: { '(inset:0)': false } }), []);
+  assert.deepEqual(await run('.gone{inset:0}', ['inset'], { selectors: { '.gone': { count: 0 } } }), []);
+});
+
+test('counts what a block with a new name takes away', async () => {
+  const [f] = await run('@layer a{h1{color:red}p{color:red}}', []);
+  assert.equal(f.name, '@layer');
+  assert.equal(f.lost, 2);
+});
+
+test('finds the space that goes missing in a flex row', async () => {
+  const [f] = await run('.row{display:flex;gap:1rem}', ['gap'], { selectors: { '.row': { gap: 1, sample: 'nav' } } });
+  assert.equal(f.kind, 'flex-gap');
+  assert.equal(f.count, 1);
+});

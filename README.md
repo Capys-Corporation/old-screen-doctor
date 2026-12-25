@@ -1,0 +1,125 @@
+# old-screen-doctor
+
+**Your website works on your computer. On the TV in the lounge the screen stays black, and there is no way to see why.**
+
+old-screen-doctor opens your page in the real browser engine of an old TV and tells you which file and line it could not read. Then it translates your files, looks again, and tells you if that fixed it. The first cause it names is one it has proved, not a guess from a table.
+
+![The same page before and after: a black screen, then the page](docs/before-after.jpg)
+
+```text
+$ npx github:Capys-Corporation/old-screen-doctor check ./dist --screen "Samsung 2019"
+
+The screen stays blank, and the cause is proved.
+
+LIKELY WRONG  The screen stays blank
+  Proved: with translated scripts the same page draws in the same browser.
+
+LIKELY WRONG  /app.js cannot be read, so none of it runs
+  It uses optional chaining (?.), understood from Chrome 80, nullish coalescing (??), understood
+  from Chrome 80.
+  at  /app.js:3:14
+      const line = shop.hours?.monday ?? 'closed';
+  fix Set the target of your build tool to chrome63 [...]
+```
+
+It is free, needs no account, uses no AI service and sends your page nowhere.
+
+## What it finds
+
+| | Examples |
+|---|---|
+| **A blank screen, and why** | One `?.` in one file is enough: an old engine then refuses the whole file. |
+| **Missing parts of the language** | `Array.at`, `Object.fromEntries`, `globalThis`, `ResizeObserver`. A build target does not add these. |
+| **Styles that are ignored** | `clamp()`, `inset`, `@layer`, `:has()`, and space between items in a flex row. Only styles that touch something on your page, and only when no older value stands next to them. |
+| **The trap with variables** | `padding: 40px; padding: var(--x)`, where `--x` holds a `clamp()`. The old value does **not** save you, because the browser finds out too late. |
+| **Small text** | Text under 20 pixels at 1920x1080, the smallest size in LG's guide for TVs. |
+
+## Use it
+
+You need Linux on a 64-bit Intel or AMD computer and [Node.js](https://nodejs.org) 22.15 or newer. On Windows use [WSL](https://learn.microsoft.com/windows/wsl/install). On first use it downloads the old browser, about 100 MB, and checks its fingerprint before opening it.
+
+### On the command line
+
+```sh
+npx github:Capys-Corporation/old-screen-doctor check ./dist
+npx github:Capys-Corporation/old-screen-doctor check https://your-site.example --screen "LG 2021" --report report
+```
+
+`--report` writes a page with the pictures and every finding. `--help` shows the rest. The exit code is 0 when nothing is likely wrong, 1 when something is, and 2 when it could not check.
+
+### In a GitHub workflow
+
+```yaml
+jobs:
+  old-tv:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm ci && npm run build
+      - uses: Capys-Corporation/old-screen-doctor@v0.1.0
+        with:
+          target: dist
+          screen: Samsung 2019
+```
+
+The answer appears on the page of the run, and the report with pictures is kept for 14 days.
+
+### With an AI assistant
+
+It is also an [MCP](https://modelcontextprotocol.io) server, so an assistant can look at an old TV by itself, fix the build and look again.
+
+```json
+{
+  "mcpServers": {
+    "old-screen-doctor": { "command": "npx", "args": ["-y", "github:Capys-Corporation/old-screen-doctor", "mcp"] }
+  }
+}
+```
+
+It has three tools: `check_page`, `check_script` (instant, no browser needed) and `list_screens`.
+
+## Which TVs
+
+A TV keeps the browser engine it was sold with, so a 2019 TV still has a browser from 2017.
+
+| Engine | The same as in |
+|---|---|
+| Chromium 63 | Samsung 2019 |
+| Chromium 69 | Samsung 2020 |
+| Chromium 79 | LG 2021 |
+| Chromium 87 | LG 2022 |
+| Chromium 108 | Samsung 2024, LG 2024 |
+
+For the years between, it uses the next older engine and says so. The years come from [Samsung](https://developer.samsung.com/smarttv/develop/specifications/web-engine-specifications.html) and [LG](https://webostv.developer.lge.com/develop/specifications/web-api-and-web-engine).
+
+## What it does not do
+
+- It is the same **engine**, not the TV. The maker's own changes, small memory, video formats and TV-only functions are not there. A pass means that nothing was found, not that the TV was tested.
+- It opens one page. It does not click, sign in, or walk around with the remote control.
+- It only reads. Requests that would send something (POST and the like) are stopped and listed.
+- "Proved" means: with the files translated, the same page drew in the same browser.
+
+## Safety
+
+An old browser has known security holes, so **only open pages you own or trust**. We made it as safe as we could:
+
+- The old browser has no way to reach the internet. A separate part of this tool fetches the files and hands them over.
+- A public page cannot reach addresses on your own network through it.
+- The browser runs in its own safety box (sandbox). Newer Ubuntu versions do not allow that for downloaded browsers; you can then add `--no-sandbox`, for your own pages only. The GitHub Action does this too, because that machine is thrown away afterwards.
+- Every downloaded browser must match the fingerprint in [`src/engines.js`](src/engines.js).
+
+## Missing libraries
+
+GitHub's `ubuntu-24.04` has everything. On a bare server you may need:
+
+```sh
+sudo apt install xz-utils libnss3 libxss1 libasound2t64 libgtk-3-0t64 libxtst6 libgbm1
+```
+
+## Good to know next to it
+
+[tizen-sim](https://github.com/lucaskfp/tizen-sim) runs packaged Samsung TV apps in old engines. For looking at a page yourself on a real old browser, use a paid device service.
+
+## Licence
+
+[MIT](LICENSE), made by [Capys Corporation](https://capyscorporation.co.za) in South Africa. The parts it uses are in [THIRD-PARTY.md](THIRD-PARTY.md). Questions: support@capyscorporation.co.za

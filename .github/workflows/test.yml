@@ -1,0 +1,43 @@
+name: Tests
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions: { contents: read }
+concurrency: { group: "tests-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  fast:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: npm }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - run: npm run licences -- --check
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy: { fail-fast: false, matrix: { screen: [63, 79, 108] } }
+    env: { SCREEN: "${{ matrix.screen }}", OLD_SCREEN_DOCTOR_NO_SANDBOX: 1 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: npm }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: ~/.cache/old-screen-doctor, key: "engine-${{ matrix.screen }}-${{ hashFiles('src/engines.js') }}" }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run test:engine
+  action:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - id: broken
+        uses: ./
+        with: { target: test/sites/syntax, fail-on: never }
+      - run: test "$DRAWN" = false && test "$WRONG" = 2
+        env: { DRAWN: "${{ steps.broken.outputs.drawn }}", WRONG: "${{ steps.broken.outputs.likely-wrong }}" }

@@ -1,0 +1,59 @@
+{
+  "name": "old-screen-doctor",
+  "version": "0.1.0",
+  "description": "Opens your website in the real browser of an old TV and tells you why it is blank or broken.",
+  "type": "module",
+  "bin": {
+    "old-screen-doctor": "src/cli.js"
+  },
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE",
+    "THIRD-PARTY.md",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=22.15"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "test:engine": "node --test --test-concurrency=1 test/engine/*.test.js",
+    "data": "node scripts/make-data.js",
+    "licences": "node scripts/licences.js"
+  },
+  "keywords": [
+    "smart-tv",
+    "old-browser",
+    "chromium",
+    "blank-page",
+    "compatibility",
+    "mcp",
+    "github-action",
+    "css",
+    "accessibility"
+  ],
+  "author": "Capys Corporation (Pty) Ltd",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Capys-Corporation/old-screen-doctor.git"
+  },
+  "bugs": "https://github.com/Capys-Corporation/old-screen-doctor/issues",
+  "homepage": "https://github.com/Capys-Corporation/old-screen-doctor#readme",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.20.0",
+    "acorn": "^8.15.0",
+    "core-js-bundle": "^3.45.0",
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.2",
+    "postcss": "^8.5.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@mdn/browser-compat-data": "^7.0.0"
+  }
+}

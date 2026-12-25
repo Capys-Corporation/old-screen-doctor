@@ -1,0 +1,67 @@
+name: Old screen doctor
+description: Opens your website in the browser engine of an old TV and says why it is blank or broken.
+author: Capys Corporation
+branding: { icon: monitor, color: green }
+inputs:
+  target:
+    description: Folder with the finished website, or a web address of your own site
+    required: true
+  screen:
+    description: 'A TV such as "Samsung 2019", or a Chrome number'
+    default: '63'
+  path:
+    description: Page inside the folder, for example /about/
+    default: ''
+  fail-on:
+    description: likely-wrong, please-check or never
+    default: likely-wrong
+  report-name:
+    description: Name of the report that is kept with the run. Leave empty to keep none.
+    default: old-screen-report
+outputs:
+  likely-wrong:
+    description: How many things are likely wrong
+    value: ${{ steps.check.outputs.likely-wrong }}
+  drawn:
+    description: true when the page draws something
+    value: ${{ steps.check.outputs.drawn }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with: { node-version: 24 }
+    - name: Keep the old browser between runs
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/old-screen-doctor
+        key: old-screen-doctor-${{ runner.os }}-${{ inputs.screen }}-${{ hashFiles(format('{0}/src/engines.js', github.action_path)) }}
+    - name: Install
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+    - name: Look at the page
+      id: check
+      shell: bash
+      # Values travel as environment variables, so that nothing in them can become a command.
+      env:
+        TARGET: ${{ inputs.target }}
+        SCREEN: ${{ inputs.screen }}
+        PAGE: ${{ inputs.path }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        REPORT: ${{ runner.temp }}/old-screen-report
+      # The machine is thrown away after the run, and only your own site is opened. That is why the safety box may be off here.
+      run: |
+        code=0
+        node "$GITHUB_ACTION_PATH/src/cli.js" check "$TARGET" --screen "$SCREEN" ${PAGE:+--path "$PAGE"} --fail-on "$FAIL_ON" --report "$REPORT" --summary "$GITHUB_STEP_SUMMARY" --no-sandbox || code=$?
+        if [ -f "$REPORT/report.json" ]; then
+          node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1])); console.log(`likely-wrong=${r.summary.likelyWrong}\ndrawn=${r.drawn}`)' "$REPORT/report.json" >> "$GITHUB_OUTPUT"
+        fi
+        exit $code
+    - name: Keep the report
+      if: ${{ always() && inputs.report-name != '' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.report-name }}
+        path: ${{ runner.temp }}/old-screen-report
+        if-no-files-found: ignore
+        retention-days: 14

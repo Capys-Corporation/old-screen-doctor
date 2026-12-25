@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { deflateSync, gzipSync } from 'node:zlib';
 import { SCREENS, ENGINES, pickEngine } from '../src/engines.js';
-import { fetchOnce, isPrivateAddress } from '../src/fetcher.js';
+import { fetchOnce, isPrivateAddress, reason } from '../src/fetcher.js';
 import { decodePng, detail, isBlank } from '../src/png.js';
 import { clean, toMarkdown, toText } from '../src/print.js';
 import { inlineScripts, makeTranslator } from '../src/repair.js';
@@ -40,6 +40,13 @@ test('a public page cannot reach the private network through us', async () => {
   await assert.rejects(fetchOnce('http://[::1]:9/'), /private network/);
   await assert.rejects(fetchOnce('http://localhost:9/'), /private network/);
   await assert.rejects(fetchOnce('file:///etc/passwd'), /Not a web address/);
+});
+
+test('says why a file did not arrive, also when Node gives a bundle of errors', async () => {
+  const timeout = Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT' });
+  assert.match(reason(new AggregateError([timeout], '')), /did not answer in time/);
+  assert.equal(reason(new Error('odd')), 'odd');
+  await assert.rejects(get('http://127.0.0.1:9/'), /nothing answers/);
 });
 
 test('unpacks a compressed answer and does not follow a redirect by itself', async (t) => {

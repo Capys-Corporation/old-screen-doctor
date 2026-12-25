@@ -33,8 +33,15 @@ const guardedLookup = (host, options, done) => dns.lookup(host, { ...options, al
 
 const OPEN = { gzip: gunzipSync, 'x-gzip': gunzipSync, br: brotliDecompressSync, zstd: zstdDecompressSync, deflate: (b) => { try { return inflateSync(b); } catch { return inflateRawSync(b); } } };
 
+/** A line a person can use. Node reports a failed connection as a bundle of errors with an empty message. */
+export function reason(e) {
+  const one = e.errors?.[0] ?? e;
+  const known = { ENOTFOUND: 'the name could not be found', EAI_AGAIN: 'the name could not be looked up; is this computer online?', ECONNREFUSED: 'nothing answers at that address', ETIMEDOUT: 'the server did not answer in time', ENETUNREACH: 'the network cannot be reached; is this computer online?', EHOSTUNREACH: 'the server cannot be reached', ECONNRESET: 'the server broke off the connection' }[one.code];
+  return known ? `${known} (${one.code})` : one.message || one.code || 'unknown reason';
+}
+
 /** One request, no redirects followed. `allowPrivate` is only true when the page under test is itself on a private address. */
-export function fetchOnce(url, { headers = {}, allowPrivate = false, timeout = 20000, method = 'GET' } = {}) {
+export function fetchOnce(url, { headers = {}, allowPrivate = false, timeout = 30000, method = 'GET' } = {}) {
   return new Promise((ok, no) => {
     const u = new URL(url);
     if (!/^https?:$/.test(u.protocol)) return no(new Error(`Not a web address: ${u.protocol}`));
@@ -42,6 +49,7 @@ export function fetchOnce(url, { headers = {}, allowPrivate = false, timeout = 2
     if (!allowPrivate && isIP(host) && isPrivateAddress(host)) return no(new Error('A public page asked for an address on a private network; refused'));
     const req = (u.protocol === 'https:' ? https : http).request(u, {
       method,
+      autoSelectFamilyAttemptTimeout: 5000, // Node's own 0.25 s is too short for a slow line
       headers: { ...headers, 'accept-encoding': 'gzip, br', host: u.host },
       ...(allowPrivate ? {} : { lookup: guardedLookup }),
     }, (res) => {
@@ -57,7 +65,7 @@ export function fetchOnce(url, { headers = {}, allowPrivate = false, timeout = 2
       });
     });
     const clock = setTimeout(() => req.destroy(new Error(`No answer in ${timeout / 1000} s`)), timeout);
-    req.on('error', (e) => { clearTimeout(clock); no(e); });
+    req.on('error', (e) => { clearTimeout(clock); no(new Error(reason(e), { cause: e })); });
     req.end();
   });
 }

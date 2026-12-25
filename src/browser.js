@@ -106,7 +106,7 @@ async function intercept(cdp, handle) {
  * @param {string} [o.before] script that runs before the page's own scripts
  * @param {Map} [o.cache] files already fetched, shared between runs so that each file is asked for once
  */
-export async function openPage(browser, url, { width = 1920, height = 1080, userAgent, allowPrivate = false, translate, before, cache = new Map(), patience = 25000, settle = 1500 } = {}) {
+export async function openPage(browser, url, { width = 1920, height = 1080, userAgent, allowPrivate = false, translate, before, cache = new Map(), patience = 40000, settle = 1500 } = {}) {
   let r = await fetch(`http://127.0.0.1:${browser.port}/json/new?about:blank`, { method: 'PUT' });
   if (!r.ok) r = await fetch(`http://127.0.0.1:${browser.port}/json/new?about:blank`);
   const target = await r.json();

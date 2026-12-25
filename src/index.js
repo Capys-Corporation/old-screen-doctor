@@ -157,7 +157,7 @@ export async function check(target, { screen = 63, path, sandbox = true, width =
     if (own.length) add('file-missing', 'note', `${own.length} ${own.length === 1 ? 'file' : 'files'} did not arrive`, 'This is not about the age of the browser, but it can change what you see.', { where: short(own[0].url, main), evidence: list(own.map((f) => `${short(f.url, main)} (${f.error ?? f.status})`), 3) });
 
     if (seen.blocked.length) notChecked.push(`${seen.blocked.length} ${seen.blocked.length === 1 ? 'request that sends' : 'requests that send'} data (${list([...new Set(seen.blocked.map((b) => `${b.method} ${short(b.url, main)}`))], 2)}): this tool only reads, so it stopped them.`);
-    if (seen.waitedTooLong) notChecked.push('The page was still loading after 25 seconds; it was judged as it stood.');
+    if (seen.waitedTooLong) notChecked.push('The page was still loading after 40 seconds; it was judged as it stood.');
     if (blank) notChecked.push('Text size: there was nothing on the screen to measure.');
     notChecked.push('Video, sound, remote-control keys, memory limits and the TV maker\'s own changes: this is the same browser engine, not the TV itself.');
     if (!exact) notChecked.push(`Chrome ${asked} itself: we have no build of it, so the next older one (${chrome}) was used, which is stricter.`);

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createSocket } from 'node:dgram';
-import { mkdtempSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createTcp } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
@@ -21,6 +21,12 @@ const find = (r, id) => r.findings.find((f) => f.id === id);
 const olderThan = (version) => (Number(screen) < version ? test : test.skip);
 
 before(() => getEngine(Number(screen)));
+
+olderThan(64)('the libraries that today\'s Linux may lack come along with the browser', async () => {
+  // The first run on GitHub failed here: our own computer happened to have the second one installed.
+  const { libraries } = await getEngine(Number(screen));
+  assert.deepEqual(['libgconf-2.so.4', 'libdbus-glib-1.so.2'].filter((f) => !existsSync(join(libraries, f))), []);
+});
 
 test('a healthy page passes with nothing to say', async () => {
   const r = await run('healthy');
@@ -255,7 +261,7 @@ for (const signal of ['SIGTERM', 'SIGKILL']) test(`a run that is stopped with ${
   const cli = fileURLToPath(new URL('../../src/cli.js', import.meta.url));
   const p = spawn(process.execPath, [cli, 'check', `http://127.0.0.1:${s.address().port}/`, '--screen', screen, ...(sandbox ? [] : ['--no-sandbox'])], { env: { ...process.env, TMPDIR: here }, stdio: 'ignore' });
   const mine = () => spawnSync('pgrep', ['-f', `user-data-dir=${here}`]).stdout.toString().trim();
-  await new Promise((ok) => s.once('request', ok));
+  await new Promise((ok, no) => { s.once('request', ok); p.once('exit', (code) => no(new Error(`the check ended by itself with code ${code}`))); });
   assert.notEqual(mine(), '');
   p.kill(signal);
   await new Promise((ok) => p.once('exit', ok));

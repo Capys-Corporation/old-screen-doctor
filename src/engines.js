@@ -27,11 +27,11 @@ export const SCREENS = [
   { name: 'Samsung 2024', chrome: 108 }, { name: 'LG 2024', chrome: 108 },
 ];
 
-// Chromium 63 needs one library that Linux no longer ships. It comes from Ubuntu's own archive.
-const OLD_LIBRARY = {
-  url: 'https://archive.ubuntu.com/ubuntu/pool/universe/g/gconf/libgconf-2-4_3.2.6-7ubuntu2_amd64.deb',
-  sha256: 'ad86a4ee82b2631dab97d16736580f03108524a8040a790a6ef8b20cbd358be4',
-};
+// Chromium 63 needs GConf, which Linux no longer ships, and GConf needs dbus-glib, which many computers lack. Both come from Ubuntu's own archive.
+const OLD_LIBRARIES = [
+  { url: 'https://archive.ubuntu.com/ubuntu/pool/universe/g/gconf/libgconf-2-4_3.2.6-7ubuntu2_amd64.deb', sha256: 'ad86a4ee82b2631dab97d16736580f03108524a8040a790a6ef8b20cbd358be4' },
+  { url: 'https://archive.ubuntu.com/ubuntu/pool/main/d/dbus-glib/libdbus-glib-1-2_0.110-5fakssync1_amd64.deb', sha256: '55cacf0768cf8551623c36ff4ec0c2ce15b3b2511eb1ad72bc57e53f4e428d60' },
+];
 
 /** A copy of the files closer to you: <mirror>/<build>/chrome-linux.zip. It cannot swap a file, because the fingerprint is still checked. */
 const mirror = () => process.env.OLD_SCREEN_DOCTOR_MIRROR?.replace(/\/$/, '');
@@ -155,7 +155,9 @@ async function install(chrome, say) {
         const full = join(temporary, 'chrome-linux', f);
         if (existsSync(full)) chmodSync(full, 0o755);
       }
-      if (chrome < 64) unpackDeb(await download(mirror() ? `${mirror()}/${OLD_LIBRARY.url.split('/').pop()}` : OLD_LIBRARY.url, join(temporary, 'library.deb'), OLD_LIBRARY.sha256), join(temporary, 'libraries'));
+      for (const { url, sha256: hash } of chrome < 64 ? OLD_LIBRARIES : []) {
+        unpackDeb(await download(mirror() ? `${mirror()}/${url.split('/').pop()}` : url, join(temporary, 'library.deb'), hash), join(temporary, 'libraries'));
+      }
       writeFileSync(join(temporary, 'ready'), new Date().toISOString());
       if (!ready()) rmSync(folder, { recursive: true, force: true }); // left over from a run that was stopped
       try { renameSync(temporary, folder); } catch (e) { if (!ready()) throw e; } // another run was first

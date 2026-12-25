@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import dns from 'node:dns';
 import http from 'node:http';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -93,4 +93,9 @@ test('page text cannot start a line of its own or hide its direction', () => {
   assert.equal(clean('a\n::error::b\tc'), 'a ::error::b c');
   const r = cleanAll({ findings: [{ title: 'x\u202e\u0085y', details: [{ file: 'a\nb' }] }], count: 3, proof: null });
   assert.deepEqual(r, { findings: [{ title: 'x  y', details: [{ file: 'a b' }] }], count: 3, proof: null });
+});
+
+test('the GitHub Action does not ask hashFiles for its own files, which lie outside the folder GitHub lets it read', () => {
+  // The first run on GitHub stopped here: hashFiles only accepts files inside the project that uses the Action.
+  assert.doesNotMatch(readFileSync(new URL('../action.yml', import.meta.url), 'utf8'), /hashFiles\(/);
 });

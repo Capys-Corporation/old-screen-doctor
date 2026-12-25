@@ -115,6 +115,6 @@ This list is made by `npm run licences` from the installed packages, and the bui
 
 The old Chromium builds are **not** part of this project and are not passed on by it. On first use your own computer downloads them from Google's public store of Chromium builds, and checks them against a fingerprint. Chromium is under a [BSD licence](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/LICENSE), with other parts under their own licences.
 
-For Chromium 63 one library that Linux no longer ships, GConf (LGPL-2.0-or-later), is downloaded from Ubuntu's archive in the same way.
+For Chromium 63 two libraries that Linux may no longer have, GConf (LGPL-2.0-or-later) and dbus-glib (AFL-2.1 or GPL-2.0-or-later), are downloaded from Ubuntu's archive in the same way.
 
 Samsung, LG, Google, Chrome, Chromium and Ubuntu are names of their owners. We use them only to say which browser version a TV has and where files come from. This project is not connected to, approved by or sponsored by any of them.

@@ -53,9 +53,9 @@ const faults = (seen) => seen.unreadable.length + seen.errors.filter((e) => !/Sy
 /**
  * Checks one page.
  * @param {string} target web address or folder
- * @param {{ screen?: string|number, path?: string, sandbox?: boolean, width?: number, height?: number, prove?: boolean, say?: (text: string) => void }} [o]
+ * @param {{ screen?: string|number, path?: string, sandbox?: boolean, width?: number, height?: number, prove?: boolean, wait?: number, say?: (text: string) => void }} [o]
  */
-export async function check(target, { screen = 63, path, sandbox = true, width = 1920, height = 1080, prove = true, userAgent, say = () => {} } = {}) {
+export async function check(target, { screen = 63, path, sandbox = true, width = 1920, height = 1080, prove = true, userAgent, wait = 3, say = () => {} } = {}) {
   const { chrome, exact, asked } = pickEngine(screen);
   const place = await openTarget(target, { path });
   let browser;
@@ -65,7 +65,7 @@ export async function check(target, { screen = 63, path, sandbox = true, width =
     browser = await startBrowser({ ...(await getEngine(chrome, { say })), sandbox });
     const ua = userAgent ?? `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${browser.version.replace(/^\D+/, '')} Safari/537.36`;
     const cache = new Map();
-    const open = (extra) => openPage(browser, place.url, { width, height, userAgent: ua, allowPrivate: place.allowPrivate, cache, ...extra });
+    const open = (extra) => openPage(browser, place.url, { width, height, userAgent: ua, allowPrivate: place.allowPrivate, cache, settle: wait * 1000, ...extra });
     say(`Opening ${place.name} in Chromium ${chrome}`);
 
     const first = await open();
@@ -90,9 +90,13 @@ export async function check(target, { screen = 63, path, sandbox = true, width =
     const text = await first.cdp.run(measureText, smallest).catch(() => null);
     await first.close();
 
+    const own = seen.failed.filter((f) => !/favicon/.test(f.url));
+    // Without its own scripts and styles we did not see the page that visitors see.
+    const lost = own.filter((f) => (f.error || f.waiting) && (f.kind === 'Stylesheet' || (f.kind === 'Script' && new URL(f.url).origin === new URL(seen.finalUrl ?? main).origin)));
+
     // Proof: the same page again, with only the language of its files changed.
     let proof = null;
-    if (prove && (blank || faults(seen))) {
+    if (prove && !lost.length && (blank || faults(seen))) {
       const steps = [
         ['scripts', { scripts: true }, null],
         ['scripts and stand-ins', { scripts: true }, standIns()],
@@ -118,7 +122,7 @@ export async function check(target, { screen = 63, path, sandbox = true, width =
 
     // Now the findings, worst first.
     const known = refused.some((r) => r.found.length) || missing.size > 0;
-    if (blank) {
+    if (blank && !lost.length) {
       add('blank-screen', 'likely-wrong', 'The screen stays blank',
         proof?.drew ? `Proved: with translated ${proof.name} the same page draws in the same browser.` : known ? 'The page draws nothing. The causes below were found, but translating the files did not make it draw, so there may be another cause.' : 'The page draws nothing, and no cause to do with its age was found. It may be blank in a new browser too, need a sign-in, or need longer to load.',
         { where: place.folder ? new URL(main).pathname : main, evidence: seen.detail ? `Only ${(seen.detail * 100).toFixed(3)}% of the picture has any detail.` : 'The whole picture is one plain colour or a soft fade.' });
@@ -173,9 +177,6 @@ export async function check(target, { screen = 63, path, sandbox = true, width =
     if (!blank && text?.small) {
       add('small-text', 'please-check', 'Some text is small for a couch', `${text.small} of ${text.all} pieces of text are under ${smallest} pixels, the smallest size in LG's guide for TVs. The smallest is ${Math.round(text.least)} pixels.`, { where: place.folder ? new URL(main).pathname : main, evidence: text.samples.map(([size, t]) => `${Math.round(size)} px: ${t}`).join(' · '), howToFix: 'Make text larger on wide screens that are far away.' });
     }
-    const own = seen.failed.filter((f) => !/favicon/.test(f.url));
-    // Without its own scripts and styles we did not see the page that visitors see.
-    const lost = own.filter((f) => (f.error || f.waiting) && (f.kind === 'Stylesheet' || (f.kind === 'Script' && new URL(f.url).origin === new URL(seen.finalUrl ?? main).origin)));
     if (lost.length) add('page-incomplete', 'please-check', 'The page did not load completely, so there is no verdict', `${lost.length} style or script ${lost.length === 1 ? 'file' : 'files'} did not arrive, also not the second time. Check the connection and try again.`, { where: short(lost[0].url, main), evidence: list(lost.map((f) => `${short(f.url, main)}: ${f.error ?? 'still on its way after 40 seconds'}`), 3) });
     else if (own.length) add('file-missing', 'note', `${own.length} ${own.length === 1 ? 'file' : 'files'} did not arrive`, 'This is not about the age of the browser, but it can change what you see.', { where: short(own[0].url, main), evidence: list(own.map((f) => `${short(f.url, main)} (${f.error ?? f.status ?? 'still on its way'})`), 3) });
 

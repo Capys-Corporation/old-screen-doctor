@@ -20,6 +20,7 @@ Options
   --report <folder>           write report.html, report.json and the pictures
   --json                      print the answer as JSON
   --fail-on <level>           likely-wrong (default), please-check or never
+  --wait <seconds>            how long a page must be quiet before it is judged (default 3)
   --no-prove                  skip the second look that proves the cause
   --no-sandbox                turn off the old browser's safety box; only for your own pages
   --user-agent <text>         say you are another browser
@@ -29,7 +30,7 @@ Only check pages you own or may test. An old browser has known security holes.`;
 
 async function main() {
   const { values: o, positionals } = parseArgs({ allowPositionals: true, options: {
-    screen: { type: 'string', default: '63' }, path: { type: 'string' }, size: { type: 'string', default: '1920x1080' }, report: { type: 'string' }, json: { type: 'boolean' }, summary: { type: 'string' },
+    screen: { type: 'string', default: '63' }, path: { type: 'string' }, wait: { type: 'string', default: '3' }, size: { type: 'string', default: '1920x1080' }, report: { type: 'string' }, json: { type: 'boolean' }, summary: { type: 'string' },
     'fail-on': { type: 'string', default: 'likely-wrong' }, 'no-prove': { type: 'boolean' }, 'no-sandbox': { type: 'boolean' }, 'user-agent': { type: 'string' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
   } });
   if (o.version) return void console.log(VERSION);
@@ -47,7 +48,9 @@ async function main() {
   const size = /^(\d{3,4})x(\d{3,4})$/.exec(o.size);
   if (!size) throw new Error('Write --size as 1920x1080.');
   if (!['likely-wrong', 'please-check', 'never'].includes(o['fail-on'])) throw new Error('--fail-on takes likely-wrong, please-check or never.');
-  const { result, pictures } = await check(target, { screen: o.screen, path: o.path, width: Number(size[1]), height: Number(size[2]), prove: !o['no-prove'], sandbox: !o['no-sandbox'], userAgent: o['user-agent'], say: (t) => process.stderr.write(`${t}\n`) });
+  const wait = Number(o.wait);
+  if (!(wait >= 0.5 && wait <= 30)) throw new Error('--wait takes a number of seconds from 0.5 to 30.');
+  const { result, pictures } = await check(target, { wait, screen: o.screen, path: o.path, width: Number(size[1]), height: Number(size[2]), prove: !o['no-prove'], sandbox: !o['no-sandbox'], userAgent: o['user-agent'], say: (t) => process.stderr.write(`${t}\n`) });
   if (o.report) {
     mkdirSync(o.report, { recursive: true });
     writeFileSync(join(o.report, 'report.json'), `${JSON.stringify(result, null, 2)}\n`);

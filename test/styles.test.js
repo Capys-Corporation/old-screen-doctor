@@ -73,6 +73,14 @@ test('is quiet about a dropped rule that is about nothing on this page', async (
   assert.deepEqual(asked.map(([, s]) => s), ['abbr', 'a:hover,*']);
 });
 
+test('a plain :focus rule elsewhere is enough for an old browser, and a gap of nothing is nothing', async () => {
+  const selectors = { ':focus-visible': { ok: false } };
+  const covered = (q) => (q.others.length ? 0 : 3);
+  assert.deepEqual(await run(':focus-visible{outline:2px solid}a:focus{outline:2px solid}', [], { selectors, covered }), []);
+  assert.equal((await run(':focus-visible{outline:2px solid}a:hover{outline:2px solid}', [], { selectors, covered }))[0].name, ':focus-visible');
+  assert.deepEqual(await run('.g{gap:0}', ['gap'], { selectors: { '.g': { grid: 1 } } }), []);
+});
+
 test('is quiet when another rule gives the older value, also under its older name', async () => {
   let asked;
   const covered = (q) => { asked = q; return q.others.length ? 0 : 2; };

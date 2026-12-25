@@ -12,7 +12,7 @@ import { getEngine } from '../../src/engines.js';
 const screen = process.env.SCREEN ?? '63';
 const sandbox = !process.env.OLD_SCREEN_DOCTOR_NO_SANDBOX;
 const site = (name) => fileURLToPath(new URL(`../sites/${name}`, import.meta.url));
-const run = async (name, o) => (await check(site(name), { screen, sandbox, ...o })).result;
+const run = async (name, o) => (await check(site(name), { screen, sandbox, wait: 1, ...o })).result;
 const find = (r, id) => r.findings.find((f) => f.id === id);
 const old = Number(screen) < 79 ? test : test.skip;
 
@@ -148,6 +148,27 @@ test('a page without its style file gets no verdict', async (t) => {
   const { result } = await check(`http://127.0.0.1:${s.address().port}/`, { screen, sandbox });
   assert.equal(result.complete, false);
   assert.ok(result.findings.some((f) => f.id === 'page-incomplete'));
+});
+
+test('a blank page whose script did not arrive is not blamed on age and nothing is proved', async (t) => {
+  let asked = 0; // the script fails for the first look and would arrive for a second one
+  const s = createServer((q, r) => {
+    if (q.url === '/') return r.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><div id="r"></div><script src="/a.js"></script>');
+    asked += 1;
+    return asked <= 2 ? q.socket.destroy() : r.writeHead(200, { 'content-type': 'text/javascript' }).end('document.getElementById("r").innerHTML = "<h1>Good morning</h1>";');
+  });
+  await new Promise((ok) => s.listen(0, '127.0.0.1', ok)); t.after(() => { s.closeAllConnections(); s.close(); });
+  const { result } = await check(`http://127.0.0.1:${s.address().port}/`, { screen, sandbox, wait: 1 });
+  assert.equal(result.complete, false);
+  assert.equal(result.proof, null);
+  assert.equal(result.summary.likelyWrong, 0);
+});
+
+test('a fault that comes a little later is still seen', async (t) => {
+  const s = createServer((q, r) => r.writeHead(q.url === '/' ? 200 : 404, { 'content-type': 'text/html' }).end('<!doctype html><h1>Good morning</h1><script>setTimeout(function () { document.createElement("canvas").getContext("2d").roundRect(0, 0, 1, 1, 1); }, 2000)</script>'));
+  await new Promise((ok) => s.listen(0, '127.0.0.1', ok)); t.after(() => { s.closeAllConnections(); s.close(); });
+  const { result } = await check(`http://127.0.0.1:${s.address().port}/`, { screen, sandbox, prove: false });
+  if (Number(screen) < 99) assert.match(find(result, 'missing-built-in').title, /roundRect/); else assert.deepEqual(result.findings, []);
 });
 
 test('the old browser cannot get out by itself: no direct sockets, no video-call packets, no early lookups', async (t) => {

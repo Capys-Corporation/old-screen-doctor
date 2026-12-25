@@ -71,7 +71,7 @@ function askEngine(q) {
     var s = both[0];
     var r = { ok: true, count: 0, gap: 0, grid: 0, sample: '' };
     // Parts such as ::before cannot be looked up, but the element they belong to can.
-    var plain = both[1].replace(/::?(before|after|first-line|first-letter|placeholder|selection|marker|backdrop)\b/g, '').replace(/::-webkit-[\w-]+(\([^)]*\))?/g, '').replace(/:(hover|focus|active|visited|focus-within)\b/g, '');
+    var plain = both[1].replace(/::?(before|after|first-line|first-letter|placeholder|selection|marker|backdrop)\b/g, '').replace(/::-webkit-[\w-]+(\([^)]*\))?/g, '').replace(/:(hover|focus-within|focus|active|visited)(?![\w-])/g, '');
     try { document.querySelector(s); } catch (e) { r.ok = false; }
     try {
       var all = document.querySelectorAll(plain);
@@ -104,7 +104,7 @@ function askCovered(list) {
 }
 
 const PSEUDO = /::?(before|after|first-line|first-letter|placeholder|selection|marker|backdrop)\b/gi;
-const STATE = /:(hover|focus|active|visited|focus-within)\b/gi;
+const STATE = /:(hover|focus-within|focus|active|visited)(?![\w-])/gi;
 const plain = (s) => s.replace(PSEUDO, '').replace(/::-webkit-[\w-]+(\([^)]*\))?/g, '');
 /** Which part of a thing a selector is about: itself, or its ::before, and in which state. */
 const part = (s) => [...(s.match(PSEUDO) ?? []).slice(-1).map((x) => x.replace(/^:+/, '')), ...(s.match(STATE) ?? []).slice(-1)].join().toLowerCase();
@@ -169,14 +169,18 @@ export async function checkStyles(cdp, sheets, chrome) {
     if (!s.ok) {
       if (VENDOR.test(r.selector)) return;
       const top = newParts(r.selector).filter(([, n]) => n > chrome).sort((a, b) => b[1] - a[1])[0];
-      if (top && !/view-transition/.test(top[0]) && s.count) note('selector', top[0], top[1], s.count, place, { rules: 1 });
+      if (!top || /view-transition/.test(top[0]) || !s.count) return;
+      const tell = (count) => note('selector', top[0], top[1], count, place, { rules: 1 });
+      // The usual way to serve old browsers here is a plain :focus rule somewhere else.
+      if (top[0] === ':focus-visible') doubts.push({ focus: true, prop: r.declarations.map((d) => d.prop), selector: withoutNew(r.selector, chrome).replace(/^\*|,\*/g, (x) => x.replace('*', 'a[href],button,input,select,textarea,[tabindex]')), tell }); else tell(s.count);
       return;
     }
     r.declarations.forEach((d, k) => { if (answersFor[k] !== false) works.push([d.prop, r.selector]); });
     r.declarations.forEach((d, k) => {
       if (/^(gap|grid-gap|row-gap|column-gap)$/.test(d.prop)) {
         const spot = { ...place, line: d.line, text: `${place.text} { ${d.prop}: ${d.value} }` };
-        if (chrome < 84 && s.gap && !/^0\D*$/.test(d.value)) note('flex-gap', 'gap between items in a flex row', 84, s.gap, spot, { sample: s.sample });
+        if (/^0\D*$/.test(d.value)) return;
+        if (chrome < 84 && s.gap) note('flex-gap', 'gap between items in a flex row', 84, s.gap, spot, { sample: s.sample });
         else if (s.grid && answersFor[k] === false) doubts.push({ prop: d.prop, selector: r.selector, trap: false, tell: (count) => note('grid-gap', 'gap between items in a grid', 66, Math.min(count, s.grid), spot, { sample: s.sample }) });
         return;
       }
@@ -191,7 +195,7 @@ export async function checkStyles(cdp, sheets, chrome) {
     });
   });
   // An author can also give the older value in another rule, or in a file made for old screens. Then nothing is lost.
-  const questions = doubts.map((d) => { const ways = olderWays(d.prop); return { selector: plain(d.selector).replace(STATE, ''), others: d.trap ? [] : [...new Set(works.filter(([q, s]) => ways.has(q) && part(s) === part(d.selector)).map(([, s]) => plain(s).replace(STATE, '')))] }; });
+  const questions = doubts.map((d) => { const ways = d.focus ? new Set(d.prop) : olderWays(d.prop); return { selector: plain(d.selector).replace(STATE, ''), others: d.trap ? [] : [...new Set(works.filter(([q, s]) => ways.has(q) && part(s) === (d.focus ? ':focus' : part(d.selector))).map(([, s]) => plain(s).replace(STATE, '')))] }; });
   if (questions.length) (await cdp.run(askCovered, questions)).forEach((left, i) => { if (left) doubts[i].tell(left); });
   for (const r of rules.filter((x) => x.nested && chrome < 112)) note('nesting', 'rules written inside other rules', 112, 0, { url: r.url, line: r.line, text: r.selector.replace(/\s+/g, ' ').slice(0, 100) });
   for (const a of atRules) if (since.atRule(a.name) > chrome && (a.block ? a.rules : true) && a.name !== 'property') note('at-rule', `@${a.name}`, since.atRule(a.name), 0, { url: a.url, line: a.line, text: `@${a.name} ${a.params}`.slice(0, 100) }, { lost: a.rules });

@@ -18,11 +18,14 @@ export function serveFolder(folder) {
     return null;
   };
   const server = createServer((req, res) => {
+    // Another website may point its own name at this computer; it gets nothing.
+    if (req.headers.host !== `127.0.0.1:${server.address().port}`) { res.writeHead(403).end(); return; }
     let path;
     try { path = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400).end(); return; }
-    const full = path.includes('\0') ? null : resolve(root, `.${path}`);
+    const hidden = path.split(/[/\\]/).some((x) => x.startsWith('.') && x !== '.well-known'); // .env, .git and the like
+    const full = path.includes('\0') || hidden ? null : resolve(root, `.${path}`);
     let file = full && (full === root || full.startsWith(root + sep)) ? find(full) : null;
-    if (!file && !extname(path)) file = find(join(root, 'index.html')); // apps with their own addresses
+    if (!file && !hidden && !extname(path)) file = find(join(root, 'index.html')); // apps with their own addresses
     if (!file) { res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found'); return; }
     res.writeHead(200, { 'content-type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream' });
     createReadStream(file).on('error', () => res.destroy()).pipe(res);
@@ -35,12 +38,14 @@ export async function openTarget(text, { path = '/' } = {}) {
     if (!statSync(text).isDirectory()) throw new Error('Give a web address, or the folder your website is built into (not a single file).');
     if (!existsSync(join(text, 'index.html'))) throw new Error(`There is no index.html in ${text}. Build your website first and give the finished folder.`);
     const s = await serveFolder(text);
-    return { url: new URL(path, s.url).href, name: text, folder: true, allowPrivate: true, close: s.close };
+    const url = URL.canParse(path, s.url) ? new URL(path, s.url) : null;
+    if (url?.origin !== new URL(s.url).origin || url.username || url.password) { await s.close(); throw new Error('--path must be a page inside the folder, for example /about/.'); }
+    return { url: url.href, name: text, folder: true, private: true, close: s.close };
   }
   let url;
   try { url = new URL(/^[a-z][a-z\d+.-]*:/i.test(text) && !/^localhost:/i.test(text) ? text : `https://${text}`); } catch { throw new Error(`"${text}" is not a web address and not a folder here.`); }
   if (!/^https?:$/.test(url.protocol)) throw new Error('Only http and https addresses can be opened.');
   if (url.username || url.password) throw new Error('Please leave names and passwords out of the address.');
-  const allowPrivate = await pointsToPrivate(url.hostname).catch(() => { throw new Error(`The name ${url.hostname} could not be found.`); });
-  return { url: url.href, name: url.href, folder: false, allowPrivate, close: async () => {} };
+  const isPrivate = await pointsToPrivate(url.hostname).catch((e) => { throw e.code ? new Error(`The name ${url.hostname} could not be found.`) : e; });
+  return { url: url.href, name: url.href, folder: false, private: isPrivate, close: async () => {} };
 }

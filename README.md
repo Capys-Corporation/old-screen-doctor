@@ -7,7 +7,7 @@ old-screen-doctor opens your page in the same Chromium version that an old TV wa
 ![Two TVs with the same page: black as it is, and drawn once the script was translated](docs/before-after.jpg)
 
 ```text
-$ npx github:Capys-Corporation/old-screen-doctor check examples/bakery --screen "Samsung 2019"
+$ npx github:Capys-Corporation/old-screen-doctor#v0.1.0 check examples/bakery --screen "Samsung 2019"
 
 The screen stays blank, and the cause is proved.
 Proof: with translated scripts, the page draws and the script fault is gone, in the same browser.
@@ -40,8 +40,8 @@ You need Linux on a 64-bit Intel or AMD computer and [Node.js](https://nodejs.or
 ### On the command line
 
 ```sh
-npx github:Capys-Corporation/old-screen-doctor check ./dist
-npx github:Capys-Corporation/old-screen-doctor check https://your-site.example --screen "LG 2021" --report report
+npx github:Capys-Corporation/old-screen-doctor#v0.1.0 check ./dist
+npx github:Capys-Corporation/old-screen-doctor#v0.1.0 check https://your-site.example --screen "LG 2021" --report report
 ```
 
 `--report` writes [a page with the pictures and every finding](docs/report.jpg). `--help` shows the rest. The exit code is 0 when nothing is likely wrong, 1 when something is, and 2 when it could not check, for example because part of the page did not arrive.
@@ -52,8 +52,10 @@ npx github:Capys-Corporation/old-screen-doctor check https://your-site.example -
 jobs:
   old-tv:
     runs-on: ubuntu-24.04
+    permissions: { contents: read }
     steps:
       - uses: actions/checkout@v7
+        with: { persist-credentials: false }
       - run: npm ci && npm run build
       - uses: Capys-Corporation/old-screen-doctor@v0.1.0
         with:
@@ -70,7 +72,7 @@ It is also an [MCP](https://modelcontextprotocol.io) server, so an assistant can
 ```json
 {
   "mcpServers": {
-    "old-screen-doctor": { "command": "npx", "args": ["-y", "github:Capys-Corporation/old-screen-doctor", "mcp"] }
+    "old-screen-doctor": { "command": "npx", "args": ["-y", "github:Capys-Corporation/old-screen-doctor#v0.1.0", "mcp"] }
   }
 }
 ```
@@ -102,12 +104,24 @@ Samsung, LG, Google, Chrome, Chromium and Ubuntu are names of their owners. We u
 
 ## Safety
 
-An old browser has known security holes, so **only open pages that you own, or that the owner lets you test, and that you trust**. We made it as safe as we could:
+An old browser has known security holes, so **only open pages that you own, or that the owner lets you test, and that you trust**. This is what protects you, and where it stops:
 
-- The old browser cannot reach the network by itself. A separate part of this tool fetches the files and hands them over. Our tests try direct connections, early lookups, video calls, frames and new windows.
-- A public page cannot reach addresses on your own network through it.
-- The browser runs in its own safety box (sandbox). Newer Ubuntu versions do not allow that for downloaded browsers; you can then add `--no-sandbox`, for your own pages only. The GitHub Action does this too, because that machine is thrown away afterwards.
-- Every downloaded browser must match the fingerprint in [`src/engines.js`](src/engines.js).
+- **The old browser has no network.** Linux gives it a box of its own without any connection, and it also keeps its own sandbox. A separate part of this tool fetches the files and hands them over. Only the browser's filter for system calls is off in the versions before 100, because that filter stops them on today's Linux.
+- **A page cannot use this tool to look around in your network.** A public page gets no private addresses, also not after a redirect. When you test a folder or a local address, only that one site may be private. If your page needs a second one, name it: `--also-allow http://localhost:3000`. Behind a proxy it is the proxy that looks names up, so there the proxy has the last word.
+- **It only reads.** Requests that send data, such as a form, are stopped and mentioned in the answer.
+- **Every downloaded browser must match the fingerprint** in [`src/engines.js`](src/engines.js) before it is opened. After that it stays in `~/.cache/old-screen-doctor`, where only you can change it.
+- **The second look is not your real page.** Its scripts were translated, so the page's own rules about which scripts may run are switched off for that look.
+
+Ubuntu 23.10 and newer refuse that box to downloaded programs. You then get a message and two choices:
+
+1. Allow it on this computer until the next restart, for all programs: `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`
+2. Run with `--no-sandbox`, for your own pages only. Then none of the first point holds: a hostile page could send network packets by itself, and a hole in the old browser would reach your files.
+
+The Action uses the first way on GitHub's own machines, which are thrown away after the job. On your own runner it changes nothing. Give it a job of its own, not the one that puts your site online.
+
+With version 63 the browser listens on a port of your computer while a check runs, and other people who are signed in to the same computer could use it. Do not run it on a computer you share. Newer versions have no such port.
+
+Found a hole? Please write to support@capyscorporation.co.za with "Security" in the subject.
 
 ## Missing libraries
 

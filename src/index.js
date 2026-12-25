@@ -4,6 +4,7 @@ import { openPage, startBrowser } from './browser.js';
 import { ENGINES, SCREENS, getEngine, pickEngine } from './engines.js';
 import { missingBuiltIn, since } from './facts.js';
 import { isBlank } from './png.js';
+import { cleanAll } from './print.js';
 import { inlineScripts, makeTranslator, standIns } from './repair.js';
 import { checkStyles } from './styles.js';
 import { snippet, unreadableSyntax } from './syntax.js';
@@ -53,19 +54,22 @@ const faults = (seen) => seen.unreadable.length + seen.errors.filter((e) => !/Sy
 /**
  * Checks one page.
  * @param {string} target web address or folder
- * @param {{ screen?: string|number, path?: string, sandbox?: boolean, width?: number, height?: number, prove?: boolean, wait?: number, say?: (text: string) => void }} [o]
+ * `alsoAllow` names other sites on private addresses that the page may use, such as a local API at http://localhost:3000.
+ * @param {{ screen?: string|number, path?: string, sandbox?: boolean, width?: number, height?: number, prove?: boolean, wait?: number, alsoAllow?: string[], say?: (text: string) => void }} [o]
  */
-export async function check(target, { screen = 63, path, sandbox = true, width = 1920, height = 1080, prove = true, userAgent, wait = 3, say = () => {} } = {}) {
+export async function check(target, { screen = 63, path, sandbox = true, width = 1920, height = 1080, prove = true, userAgent, wait = 3, alsoAllow = [], say = () => {} } = {}) {
   const { chrome, exact, asked } = pickEngine(screen);
+  const also = alsoAllow.map((a) => { if (!URL.canParse(a) || !/^https?:/.test(a)) throw new Error(`"${a}" is not a web address such as http://localhost:3000.`); return new URL(a).origin; });
   const place = await openTarget(target, { path });
   let browser;
   const findings = [], notChecked = [], pictures = {};
   const add = (id, level, title, detail, extra = {}) => findings.push({ id, level, title, detail, where: null, evidence: null, howToFix: null, ...extra });
   try {
-    browser = await startBrowser({ ...(await getEngine(chrome, { say })), sandbox });
+    browser = await startBrowser({ ...(await getEngine(chrome, { say })), sandbox, chrome });
+    if (!browser.noNetwork) say('Note: this runs without the safety box, so only open pages that you trust.');
     const ua = userAgent ?? `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${browser.version.replace(/^\D+/, '')} Safari/537.36`;
     const cache = new Map();
-    const open = (extra) => openPage(browser, place.url, { width, height, userAgent: ua, allowPrivate: place.allowPrivate, cache, settle: wait * 1000, ...extra });
+    const open = (extra) => openPage(browser, place.url, { width, height, userAgent: ua, home: place.private ? new URL(place.url).origin : null, also, cache, settle: wait * 1000, ...extra });
     say(`Opening ${place.name} in Chromium ${chrome}`);
 
     const first = await open();
@@ -190,13 +194,13 @@ export async function check(target, { screen = 63, path, sandbox = true, width =
     findings.sort((a, b) => order[a.level] - order[b.level]);
     const count = (l) => findings.filter((f) => f.level === l).length;
     return {
-      result: {
+      result: cleanAll({
         tool: 'old-screen-doctor', version: VERSION, target: place.name, checkedAt: new Date().toISOString(),
         summary: { likelyWrong: count('likely-wrong'), pleaseCheck: count('please-check'), notes: count('note') },
         findings, notChecked,
         screen: { chrome, browser: browser.version, width, height, likeTvs: SCREENS.filter((s) => s.chrome === chrome).map((s) => s.name) },
         complete: !lost.length, drawn: !blank, proof: proof && { with: proof.name, drew: proof.drew, errorsBefore: faults(seen), errorsAfter: proof.faults },
-      },
+      }),
       pictures,
     };
   } finally {

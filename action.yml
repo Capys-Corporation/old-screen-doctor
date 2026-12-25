@@ -49,10 +49,17 @@ runs:
         PAGE: ${{ inputs.path }}
         FAIL_ON: ${{ inputs.fail-on }}
         REPORT: ${{ runner.temp }}/old-screen-report
-      # The machine is thrown away after the run, and only your own site is opened. That is why the safety box may be off here.
       run: |
+        # On GitHub's own machines a rule of Ubuntu stops the old browser from using its safety box. We lift it there, because
+        # that machine is thrown away after the job. On your own machine we change nothing.
+        if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0 || true; fi
+        rm -rf -- "$REPORT"
+        # Text from the page is printed below. Nothing in it may count as a command to GitHub.
+        quiet="$(node -p 'crypto.randomUUID()')"
+        echo "::stop-commands::$quiet"
         code=0
-        node "$GITHUB_ACTION_PATH/src/cli.js" check "$TARGET" --screen "$SCREEN" ${PAGE:+--path "$PAGE"} --fail-on "$FAIL_ON" --report "$REPORT" --summary "$GITHUB_STEP_SUMMARY" --no-sandbox || code=$?
+        node "$GITHUB_ACTION_PATH/src/cli.js" check --screen "$SCREEN" ${PAGE:+--path="$PAGE"} --fail-on "$FAIL_ON" --report "$REPORT" --summary "$GITHUB_STEP_SUMMARY" -- "$TARGET" || code=$?
+        echo "::$quiet::"
         if [ -f "$REPORT/report.json" ]; then
           node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1])); console.log(`likely-wrong=${r.summary.likelyWrong}\ndrawn=${r.drawn}`)' "$REPORT/report.json" >> "$GITHUB_OUTPUT"
         fi

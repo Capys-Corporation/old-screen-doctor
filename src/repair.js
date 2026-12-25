@@ -16,12 +16,48 @@ export function translateScript(code, { chrome, url, module }) {
 
 export const translateStyle = (code, { chrome }) => esbuild.transformSync(code, { loader: 'css', target: `chrome${chrome}`, legalComments: 'none', logLevel: 'silent', charset: 'utf8' }).code;
 
-const SCRIPT = /(<script\b([^>]*)>)([\s\S]*?)(<\/script\s*>)/gi;
+/**
+ * Finds <script> or <style> elements. Written by hand instead of as one pattern, because a hostile page can make such a
+ * pattern run for minutes. This reads every sign once.
+ */
+function* elements(html, tag) {
+  const open = new RegExp(`<${tag}(?=[\\s>/])`, 'gi'), close = new RegExp(`</${tag}(?=[\\s>/])`, 'gi');
+  for (let m; (m = open.exec(html));) {
+    const inner = html.indexOf('>', m.index) + 1;
+    if (!inner) return;
+    close.lastIndex = inner;
+    const end = close.exec(html);
+    if (!end) return;
+    yield { start: m.index, inner, end: end.index, attributes: html.slice(m.index + tag.length + 1, inner - 1), code: html.slice(inner, end.index) };
+    open.lastIndex = end.index;
+  }
+}
+
+/** Puts new text in place of old: a list of [from, to, text] in order. */
+function replaceParts(text, parts) {
+  let out = '', at = 0;
+  for (const [from, to, now] of parts) { out += text.slice(at, from) + now; at = to; }
+  return out + text.slice(at);
+}
+
+/** Takes integrity and nonce out of the tags: the file changed, so its fingerprint does too. */
+function withoutFingerprints(html) {
+  const parts = [], tag = /<(?:script|link)(?=[\s>/])/gi;
+  for (let m; (m = tag.exec(html));) {
+    const end = html.indexOf('>', m.index);
+    if (end < 0) break;
+    parts.push([m.index, end, html.slice(m.index, end).replace(/\s(integrity|nonce)=("[^"]*"|'[^']*'|[^\s"']+)/gi, '')]);
+    tag.lastIndex = end;
+  }
+  return replaceParts(html, parts);
+}
+
+const isModule = (attributes) => /type\s*=\s*["']?module/i.test(attributes);
+const isInline = (e) => !/\bsrc\s*=/i.test(e.attributes) && isJavaScript(e.attributes) && Boolean(e.code.trim());
 
 /** Scripts written inside a page: { attributes, code, line }. */
 export function inlineScripts(html) {
-  return [...html.matchAll(SCRIPT)].filter((m) => !/\bsrc\s*=/i.test(m[2]) && isJavaScript(m[2]) && m[3].trim())
-    .map((m) => ({ module: /type\s*=\s*["']?module/i.test(m[2]), code: m[3], line: html.slice(0, m.index + m[1].length).split('\n').length }));
+  return [...elements(html, 'script')].filter(isInline).map((e) => ({ module: isModule(e.attributes), code: e.code, line: html.slice(0, e.inner).split('\n').length }));
 }
 const isJavaScript = (attributes) => { const t = /type\s*=\s*["']?([^"'\s>]+)/i.exec(attributes)?.[1]; return !t || /javascript|ecmascript|^module$/i.test(t); };
 
@@ -38,13 +74,13 @@ export function makeTranslator({ chrome, scripts = true, styles = false }) {
     problems, changed,
     translate({ url, kind, body }) {
       const text = body.toString('utf8');
-      if (kind === 'js' && scripts) return Buffer.from(attempt(url, text, () => translateScript(text, { chrome, url, module: /^\s*(import|export)\b|\bimport\s*\.\s*meta|[;}\s](import\s*[{"'*\w]|export\s*[{*]|export\s+(default|const|let|var|function|class|async)\b)/m.test(text) })));
+      if (kind === 'js' && scripts) return Buffer.from(attempt(url, text, () => translateScript(text, { chrome, url, module: /^[ \t]*(import|export)\b|\bimport\s*\.\s*meta|[;}\s](import\s*[{"'*\w]|export\s*[{*]|export\s+(default|const|let|var|function|class|async)\b)/m.test(text) })));
       if (kind === 'css' && styles) return Buffer.from(attempt(url, text, () => translateStyle(text, { chrome })));
       if (kind === 'html') {
         let out = text;
-        if (scripts) out = out.replace(SCRIPT, (all, open, attributes, code, close) => (/\bsrc\s*=/i.test(attributes) || !isJavaScript(attributes) || !code.trim() ? all : `${open.replace(/\s(integrity|nonce)=("[^"]*"|'[^']*'|\S+)/gi, '')}${attempt(url, code, () => translateScript(code, { chrome, url, module: /type\s*=\s*["']?module/i.test(attributes) }))}${close}`));
-        if (styles) out = out.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>)/gi, (all, open, code, close) => open + attempt(url, code, () => translateStyle(code, { chrome })) + close);
-        return Buffer.from(out.replace(/(<(?:script|link)\b[^>]*?)\sintegrity=("[^"]*"|'[^']*'|\S+)/gi, '$1')); // the file changed, so its fingerprint does too
+        if (scripts) out = replaceParts(out, [...elements(out, 'script')].filter(isInline).map((e) => [e.inner, e.end, attempt(url, e.code, () => translateScript(e.code, { chrome, url, module: isModule(e.attributes) }))]));
+        if (styles) out = replaceParts(out, [...elements(out, 'style')].map((e) => [e.inner, e.end, attempt(url, e.code, () => translateStyle(e.code, { chrome }))]));
+        return Buffer.from(withoutFingerprints(out));
       }
       return body;
     },

@@ -19,8 +19,8 @@ jobs:
   engine:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy: { fail-fast: false, matrix: { screen: [63, 79, 108] } }
-    env: { SCREEN: "${{ matrix.screen }}", OLD_SCREEN_DOCTOR_NO_SANDBOX: 1 }
+    strategy: { fail-fast: false, matrix: { screen: [63, 69, 79, 87, 108] } }
+    env: { SCREEN: "${{ matrix.screen }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -29,6 +29,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: ~/.cache/old-screen-doctor, key: "engine-${{ matrix.screen }}-${{ hashFiles('src/engines.js') }}" }
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 # lets the old browser use its safety box
       - run: npm run test:engine
   action:
     runs-on: ubuntu-24.04

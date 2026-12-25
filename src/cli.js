@@ -21,6 +21,8 @@ Options
   --json                      print the answer as JSON
   --fail-on <level>           likely-wrong (default), please-check or never
   --wait <seconds>            how long a page must be quiet before it is judged (default 3)
+  --also-allow <address>      a second site on your own computer that the page uses, for example
+                              http://localhost:3000; may be given more than once
   --no-prove                  skip the second look that proves the cause
   --no-sandbox                turn off the old browser's safety box; only for your own pages
   --user-agent <text>         say you are another browser
@@ -30,7 +32,7 @@ Only check pages you own or may test. An old browser has known security holes.`;
 
 async function main() {
   const { values: o, positionals } = parseArgs({ allowPositionals: true, options: {
-    screen: { type: 'string', default: '63' }, path: { type: 'string' }, wait: { type: 'string', default: '3' }, size: { type: 'string', default: '1920x1080' }, report: { type: 'string' }, json: { type: 'boolean' }, summary: { type: 'string' },
+    screen: { type: 'string', default: '63' }, path: { type: 'string' }, 'also-allow': { type: 'string', multiple: true, default: [] }, wait: { type: 'string', default: '3' }, size: { type: 'string', default: '1920x1080' }, report: { type: 'string' }, json: { type: 'boolean' }, summary: { type: 'string' },
     'fail-on': { type: 'string', default: 'likely-wrong' }, 'no-prove': { type: 'boolean' }, 'no-sandbox': { type: 'boolean' }, 'user-agent': { type: 'string' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
   } });
   if (o.version) return void console.log(VERSION);
@@ -50,7 +52,7 @@ async function main() {
   if (!['likely-wrong', 'please-check', 'never'].includes(o['fail-on'])) throw new Error('--fail-on takes likely-wrong, please-check or never.');
   const wait = Number(o.wait);
   if (!(wait >= 0.5 && wait <= 30)) throw new Error('--wait takes a number of seconds from 0.5 to 30.');
-  const { result, pictures } = await check(target, { wait, screen: o.screen, path: o.path, width: Number(size[1]), height: Number(size[2]), prove: !o['no-prove'], sandbox: !o['no-sandbox'], userAgent: o['user-agent'], say: (t) => process.stderr.write(`${t}\n`) });
+  const { result, pictures } = await check(target, { wait, alsoAllow: o['also-allow'], screen: o.screen, path: o.path, width: Number(size[1]), height: Number(size[2]), prove: !o['no-prove'], sandbox: !o['no-sandbox'], userAgent: o['user-agent'], say: (t) => process.stderr.write(`${t}\n`) });
   if (o.report) {
     mkdirSync(o.report, { recursive: true });
     writeFileSync(join(o.report, 'report.json'), `${JSON.stringify(result, null, 2)}\n`);
@@ -65,6 +67,9 @@ async function main() {
   if (!result.complete) process.exitCode = 2;
   else if (o['fail-on'] !== 'never' && (w || (o['fail-on'] === 'please-check' && c))) process.exitCode = 1;
 }
+
+// Stopped by a person, a closed window or a time limit: leave through the door, so that the old browser is cleaned up.
+for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.once(signal, () => process.exit(code));
 
 main().catch((e) => { process.stderr.write(`Could not check: ${e.message}\n`); process.exitCode = 2; })
   // Downloads that are still hanging must not keep the command open. The server for assistants has to stay, of course.

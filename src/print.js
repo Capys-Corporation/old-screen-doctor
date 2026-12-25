@@ -2,7 +2,10 @@
 const paint = (on) => { const c = (n) => (s) => (on ? `\u001b[${n}m${s}\u001b[0m` : s); return { red: c('1;31'), yellow: c('1;33'), blue: c('1;34'), green: c('1;32'), dim: c(2), bold: c(1) }; };
 const wrap = (text, width, pad) => { const out = []; let line = ''; for (const w of text.split(/\s+/)) { if (line && (line + w).length + 1 > width) { out.push(line); line = w; } else line = line ? `${line} ${w}` : w; } out.push(line); return out.join(`\n${pad}`); };
 // Text from a web page must not be able to move the cursor or change colours in your terminal.
-export const clean = (s) => String(s).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ');
+export const clean = (s) => String(s).replace(/\s*[\n\t]\s*/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g, ' ');
+
+/** The same for every piece of text in an answer, so that no reader of it has to think of this. */
+export const cleanAll = (v) => (typeof v === 'string' ? clean(v) : Array.isArray(v) ? v.map(cleanAll) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cleanAll(x)])) : v);
 
 export function headline(r) {
   const { likelyWrong: w, pleaseCheck: c } = r.summary;

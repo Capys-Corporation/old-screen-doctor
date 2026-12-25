@@ -1,9 +1,9 @@
 // The old engines: which TV uses which Chromium, where to get it, and how to check that it is the right file.
 import { createHash } from 'node:crypto';
-import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { spawnSync } from 'node:child_process';
 import { unzip } from 'fflate';
@@ -42,15 +42,16 @@ const sha256 = (buffer) => createHash('sha256').update(buffer).digest('hex');
 
 async function download(url, file, hash, say) {
   mkdirSync(dirname(file), { recursive: true });
-  const part = `${file}.${process.pid}.part`;
   const r = await fetch(url);
   if (!r.ok) throw new Error(`Could not download ${url} (answer ${r.status})`);
   const size = Number(r.headers.get('content-length'));
   say?.(`Downloading ${Math.round(size / 1e6)} MB from ${new URL(url).host} (once only)`);
-  await pipeline(Readable.fromWeb(r.body), createWriteStream(part));
-  const data = readFileSync(part);
-  if (sha256(data) !== hash) { rmSync(part); throw new Error(`The file from ${url} is not the one we checked. It was not opened.`); }
-  rmSync(part);
+  let total = 0;
+  const limit = new Transform({ transform(d, _, next) { total += d.length; next(total > 250e6 ? new Error(`The file from ${url} is far too large. It was not opened.`) : null, d); } });
+  await pipeline(Readable.fromWeb(r.body), limit, createWriteStream(file, { mode: 0o600 }));
+  const data = readFileSync(file);
+  rmSync(file);
+  if (sha256(data) !== hash) throw new Error(`The file from ${url} is not the one we checked. It was not opened.`);
   return data;
 }
 
@@ -119,6 +120,17 @@ export function pickEngine(wanted = 63) {
   throw new Error(`Unknown screen "${wanted}". Use one of: ${have.join(', ')}, or: ${SCREENS.map((s) => s.name).join(', ')}`);
 }
 
+/** The folder must be ours alone: whoever can write in it decides which program runs. */
+function safeCache() {
+  const folder = cacheDir();
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const s = lstatSync(folder);
+  if (s.isSymbolicLink() || s.uid !== process.getuid() || (s.mode & 0o022)) throw new Error(`${folder} can be changed by others on this computer. Make it yours alone (chmod 700) or set OLD_SCREEN_DOCTOR_CACHE to another folder.`);
+  return folder;
+}
+
+const busy = new Map();
+
 /** Makes sure the engine is on this computer and returns how to start it. */
 export async function getEngine(chrome, { say } = {}) {
   const own = process.env.OLD_SCREEN_DOCTOR_CHROME;
@@ -126,21 +138,28 @@ export async function getEngine(chrome, { say } = {}) {
   if (process.platform !== 'linux' || process.arch !== 'x64') {
     throw new Error('The old engines only run on 64-bit Linux here. On Windows use WSL, on a Mac use a Linux container, or use the GitHub Action.');
   }
+  // Two checks at once wait for the same download.
+  if (!busy.has(chrome)) busy.set(chrome, install(chrome, say).finally(() => busy.delete(chrome)));
+  return busy.get(chrome);
+}
+
+async function install(chrome, say) {
   const engine = ENGINES[chrome];
-  const folder = join(cacheDir(), `chromium-${chrome}-${engine.build}`);
-  const path = join(folder, 'chrome-linux', 'chrome');
-  if (!existsSync(join(folder, 'ready'))) {
-    const temporary = `${folder}.${process.pid}.new`;
-    rmSync(temporary, { recursive: true, force: true });
-    await unpackZip(await download(`${mirror() ?? BUCKET}/${engine.build}/chrome-linux.zip`, `${temporary}.zip`, engine.sha256, say), temporary);
-    for (const f of ['chrome', 'chrome_sandbox', 'nacl_helper', 'chrome_crashpad_handler', 'crashpad_handler']) {
-      const full = join(temporary, 'chrome-linux', f);
-      if (existsSync(full)) chmodSync(full, 0o755);
-    }
-    if (chrome < 64) unpackDeb(await download(mirror() ? `${mirror()}/${OLD_LIBRARY.url.split('/').pop()}` : OLD_LIBRARY.url, `${temporary}.deb`, OLD_LIBRARY.sha256), join(temporary, 'libraries'));
-    writeFileSync(join(temporary, 'ready'), new Date().toISOString());
-    if (existsSync(join(folder, 'ready'))) rmSync(temporary, { recursive: true, force: true }); // another run was first
-    else { rmSync(folder, { recursive: true, force: true }); renameSync(temporary, folder); }
+  const folder = join(safeCache(), `chromium-${chrome}-${engine.build}`);
+  const ready = () => existsSync(join(folder, 'ready'));
+  if (!ready()) {
+    const temporary = mkdtempSync(`${folder}.new-`);
+    try {
+      await unpackZip(await download(`${mirror() ?? BUCKET}/${engine.build}/chrome-linux.zip`, join(temporary, 'browser.zip'), engine.sha256, say), temporary);
+      for (const f of ['chrome', 'chrome_sandbox', 'nacl_helper', 'chrome_crashpad_handler', 'crashpad_handler']) {
+        const full = join(temporary, 'chrome-linux', f);
+        if (existsSync(full)) chmodSync(full, 0o755);
+      }
+      if (chrome < 64) unpackDeb(await download(mirror() ? `${mirror()}/${OLD_LIBRARY.url.split('/').pop()}` : OLD_LIBRARY.url, join(temporary, 'library.deb'), OLD_LIBRARY.sha256), join(temporary, 'libraries'));
+      writeFileSync(join(temporary, 'ready'), new Date().toISOString());
+      if (!ready()) rmSync(folder, { recursive: true, force: true }); // left over from a run that was stopped
+      try { renameSync(temporary, folder); } catch (e) { if (!ready()) throw e; } // another run was first
+    } finally { rmSync(temporary, { recursive: true, force: true }); }
   }
-  return { path, libraries: join(folder, 'libraries', 'usr', 'lib', 'x86_64-linux-gnu') };
+  return { path: join(folder, 'chrome-linux', 'chrome'), libraries: join(folder, 'libraries', 'usr', 'lib', 'x86_64-linux-gnu') };
 }

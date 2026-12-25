@@ -1,18 +1,46 @@
 // Starts an old browser that cannot reach the internet, and opens one page in it.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Cdp } from './cdp.js';
-import { fetchOnce } from './fetcher.js';
+import { fetchFile } from './fetcher.js';
 import { detail } from './png.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function startBrowser({ path, libraries = '', sandbox = true }) {
+// A browser of our own must never outlive us, also when we are stopped halfway.
+const running = new Set();
+const stop = ({ p, profile }) => { try { process.kill(-p.pid, 'SIGKILL'); } catch { /* gone already */ } try { rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); } catch { /* the system clears its temporary folder */ } };
+process.once('exit', () => running.forEach(stop));
+
+/** Ways to start a program in a box of its own without any network. Linux allows it, unless a rule of the system says no. */
+const BOXES = [['unshare', '--user', '--map-current-user', '--net', '--'], ['bwrap', '--die-with-parent', '--unshare-net', '--dev-bind', '/', '/', '--']];
+let box;
+const findBox = () => (box === undefined ? (box = BOXES.find(([c, ...a]) => spawnSync(c, [...a, 'true'], { stdio: 'ignore', timeout: 5000 }).status === 0) ?? null) : box);
+
+const NO_BOX = `This computer does not let the old browser use its safety box. If the page is your own, run again with --no-sandbox. To allow the box, see "Safety" in the README.`;
+
+/**
+ * How we talk to the browser. It may have no network, so not over an address it opens by itself:
+ * newer engines get a pipe, and 63 gets a socket that was opened outside the box.
+ */
+async function makeLine(chrome) {
+  if (chrome >= 69) return { flag: '--remote-debugging-pipe', stdio: ['pipe', 'pipe'] };
+  const server = createServer();
+  await new Promise((ok, no) => { server.once('error', no); server.listen(0, '127.0.0.1', ok); });
+  return { flag: '--remote-debugging-socket-fd=3', stdio: [server._handle.fd], port: server.address().port, handOver: () => new Promise((ok) => server.close(ok)) };
+}
+
+export async function startBrowser({ path, libraries = '', sandbox = true, chrome = 63 }) {
+  const noNetwork = findBox();
+  if (sandbox && !noNetwork) throw new Error(NO_BOX);
+  const line = await makeLine(chrome);
   const profile = mkdtempSync(join(tmpdir(), 'old-screen-doctor-'));
-  const p = spawn(path, [
-    '--headless', '--disable-gpu', '--remote-debugging-port=0', '--remote-allow-origins=*', `--user-data-dir=${profile}`,
+  const [command, ...before] = [...(noNetwork ?? []), path];
+  const p = spawn(command, [...before,
+    '--headless', '--disable-gpu', line.flag, `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-extensions',
     '--mute-audio', '--hide-scrollbars', '--disable-dev-shm-usage',
     '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--webrtc-ip-handling-policy=disable_non_proxied_udp', '--block-new-web-contents',
@@ -20,30 +48,52 @@ export async function startBrowser({ path, libraries = '', sandbox = true }) {
     '--disable-site-isolation-trials', '--disable-features=IsolateOrigins,site-per-process',
     // No way out: every name fails. Files only arrive through fetcher.js.
     '--host-resolver-rules=MAP * ~NOTFOUND', '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=<-loopback>',
-    ...(sandbox ? [] : ['--no-sandbox']),
+    // Its filter for system calls is from its own year and stops at calls that today's Linux makes, so the page would never start.
+    // The rest of its sandbox (no files, no network, no other programs) works, and our box is around all of it.
+    ...(sandbox ? (chrome < 100 ? ['--disable-seccomp-filter-sandbox'] : []) : ['--no-sandbox']),
     'about:blank',
-  ], { env: { PATH: process.env.PATH, HOME: profile, LANG: 'en_ZA.UTF-8', LD_LIBRARY_PATH: libraries }, stdio: ['ignore', 'ignore', 'pipe'] });
-  const gone = new Promise((r) => p.once('exit', r));
-  const close = async () => {
-    if (p.exitCode === null && p.signalCode === null) { p.kill(); await Promise.race([gone, wait(2000)]); if (p.exitCode === null && p.signalCode === null) { p.kill('SIGKILL'); await gone; } }
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  };
+  ], { detached: true, env: { PATH: process.env.PATH, HOME: profile, LANG: 'en_ZA.UTF-8', LD_LIBRARY_PATH: libraries }, stdio: ['ignore', 'ignore', 'pipe', ...line.stdio] });
+  const handedOver = line.handOver?.(); // until we have let go of the socket, a question could land with us
+  const me = { p, profile };
+  running.add(me);
+  const gone = new Promise((r) => { p.once('exit', r); p.once('error', r); });
+  const close = async () => { stop(me); await Promise.race([gone, wait(3000)]); stop(me); running.delete(me); };
   let said = '';
-  try {
-    const port = await new Promise((ok, no) => {
-      const t = setTimeout(() => no(new Error('The old browser did not start within 20 s')), 20000);
-      const done = (f, v) => { clearTimeout(t); f(v); };
-      p.once('error', (e) => done(no, new Error(`The browser could not be started: ${e.message}`)));
-      p.stderr.on('data', (d) => { said = (said + d).slice(-4000); const m = /DevTools listening on ws:\/\/[^:]+:(\d+)/.exec(said); if (m) done(ok, m[1]); });
-      p.once('exit', () => {
-        if (/No usable sandbox|SUID sandbox|without --no-sandbox|namespace sandbox/i.test(said)) {
-          return done(no, new Error('This computer does not let the old browser use its safety box (sandbox). If the page is your own, run again with --no-sandbox.'));
-        }
-        const missing = /while loading shared libraries: (\S+):/.exec(said);
-        done(no, new Error(missing ? `The old browser needs a library that is missing here: ${missing[1]}. See "Missing libraries" in the README.` : `The old browser stopped at once: ${said.trim().split('\n').pop() ?? 'no message'}`));
-      });
+  p.stderr.on('data', (d) => { said = (said + d).slice(-4000); });
+  const ended = new Promise((ok, no) => {
+    p.once('error', (e) => no(new Error(`The browser could not be started: ${e.message}`)));
+    p.once('exit', () => {
+      if (/No usable sandbox|SUID sandbox|without --no-sandbox|namespace sandbox/i.test(said)) return no(new Error(NO_BOX));
+      const missing = /while loading shared libraries: (\S+):/.exec(said);
+      return no(new Error(missing ? `The old browser needs a library that is missing here: ${missing[1]}. See "Missing libraries" in the README.` : `The old browser stopped at once: ${said.trim().split('\n').pop() || 'no message'}`));
     });
-    return { port, close, version: (await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()).Browser };
+  });
+  ended.catch(() => {});
+  const inTime = (f) => new Promise((ok, no) => {
+    const t = setTimeout(() => no(new Error('The old browser did not start within 20 s')), 20000);
+    Promise.race([f(), ended]).then(ok, no).finally(() => clearTimeout(t));
+  });
+  const started = { close, noNetwork: Boolean(noNetwork) };
+  try {
+    if (line.port) {
+      const at = `http://127.0.0.1:${line.port}/json`;
+      const json = async (path_, o) => { const r = await fetch(at + path_, o); if (!r.ok) throw new Error(`answer ${r.status}`); return r.json(); };
+      const version = await inTime(async () => { await handedOver; for (;;) { try { return (await json('/version', { signal: AbortSignal.timeout(3000) })).Browser; } catch { await wait(50); } } });
+      return { ...started, version, newPage: async () => {
+        const target = await json('/new?about:blank');
+        const cdp = await Cdp.overSocket(target.webSocketDebuggerUrl);
+        return { cdp, control: cdp, known: new Set((await json('')).map((x) => x.id)), close: async () => { cdp.close(); await fetch(`${at}/close/${target.id}`).catch(() => {}); } };
+      } };
+    }
+    const control = Cdp.overPipe(p.stdio[3], p.stdio[4]);
+    const version = await inTime(async () => (await control.send('Browser.getVersion')).product);
+    return { ...started, version, newPage: async () => {
+      const { targetId } = await control.send('Target.createTarget', { url: 'about:blank' });
+      const { sessionId } = await control.send('Target.attachToTarget', { targetId, flatten: true });
+      const known = new Set((await control.send('Target.getTargets')).targetInfos.map((x) => x.targetId));
+      const cdp = control.session(sessionId);
+      return { cdp, control, known, close: async () => { cdp.close(); await control.send('Target.closeTarget', { targetId }, 5000).catch(() => {}); } };
+    } };
   } catch (e) { await close(); throw e; }
 }
 
@@ -76,22 +126,6 @@ function headerPairs(raw, { secure, translated }) {
   return out;
 }
 
-/** Fetches a file. For a picture or script, redirects are followed here; for a page, the new address is returned as `goTo`. */
-async function fetchFile(link, options, isPage) {
-  let at = link;
-  for (let hop = 0; hop < 10; hop++) {
-    // One second chance: on a poor line a single file is easily lost, and the answer would be wrong without it.
-    const got = await fetchOnce(at, options).catch(() => fetchOnce(at, options));
-    if (![301, 302, 303, 307, 308].includes(got.status) || !got.headers.location) return got;
-    at = new URL(got.headers.location, at).href;
-    if (!/^https?:/.test(at)) throw new Error('Redirect to something that is not a web address');
-    if (isPage) return { ...got, goTo: at };
-    // Never hand a sign-in to another site.
-    if (new URL(at).origin !== new URL(link).origin) options = { ...options, headers: Object.fromEntries(Object.entries(options.headers).filter(([k]) => !/^(cookie|authorization)$/i.test(k))) };
-  }
-  throw new Error('Too many redirects');
-}
-
 /** Three generations of the same command. */
 async function intercept(cdp, handle) {
   try {
@@ -122,11 +156,9 @@ async function intercept(cdp, handle) {
  * @param {string} [o.before] script that runs before the page's own scripts
  * @param {Map} [o.cache] files already fetched, shared between runs so that each file is asked for once
  */
-export async function openPage(browser, url, { width = 1920, height = 1080, userAgent, allowPrivate = false, translate, before, cache = new Map(), patience = 120000, settle = 1500 } = {}) {
-  let r = await fetch(`http://127.0.0.1:${browser.port}/json/new?about:blank`, { method: 'PUT' });
-  if (!r.ok) r = await fetch(`http://127.0.0.1:${browser.port}/json/new?about:blank`);
-  const target = await r.json();
-  const cdp = await Cdp.connect(target.webSocketDebuggerUrl);
+export async function openPage(browser, url, { width = 1920, height = 1080, userAgent, home = null, also = [], translate, before, cache = new Map(), patience = 120000, settle = 1500 } = {}) {
+  const page = await browser.newPage();
+  const { cdp } = page;
   const seen = { url, files: new Map(), errors: [], unreadable: [], blocked: [], failed: [] };
   const scripts = new Map(), onTheWay = new Set();
   let mainAddress = new URL(url).href.split('#')[0];
@@ -160,7 +192,9 @@ export async function openPage(browser, url, { width = 1920, height = 1080, user
       const key = `${request.method} ${link}`;
       if (!cache.has(key)) {
         const headers = Object.fromEntries(Object.entries(request.headers).filter(([k]) => !/^(host|accept-encoding|connection|x-devtools.*)$/i.test(k)));
-        cache.set(key, fetchFile(link, { headers, allowPrivate, method: request.method }, kind === 'Document'));
+        // A page that keeps asking for new files would fill the memory.
+        if (cache.size > 3000 || (cache.bytes ?? 0) > 400e6) throw new Error('The page asks for too much; the rest was not fetched');
+        cache.set(key, fetchFile(link, { headers, home, also, kind, method: request.method }).then((f) => { cache.bytes = (cache.bytes ?? 0) + f.body.length; return f; }));
       }
       const got = await cache.get(key);
       if (got.goTo) {
@@ -191,9 +225,8 @@ export async function openPage(browser, url, { width = 1920, height = 1080, user
     try { await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source }); } catch { await cdp.send('Page.addScriptToEvaluateOnLoad', { scriptSource: source }); }
   }
   // Whatever still manages to open a window of its own is closed at once.
-  const known = new Set((await (await fetch(`http://127.0.0.1:${browser.port}/json`)).json()).map((x) => x.id));
-  cdp.on('Target.targetCreated', ({ targetInfo: t }) => { if (t.type === 'page' && !known.has(t.targetId)) cdp.send('Target.closeTarget', { targetId: t.targetId }).catch(() => {}); });
-  await cdp.send('Target.setDiscoverTargets', { discover: true }).catch(() => {});
+  page.control.on('Target.targetCreated', ({ targetInfo: t }) => { if (!over && t.type === 'page' && !page.known.has(t.targetId)) { page.known.add(t.targetId); page.control.send('Target.closeTarget', { targetId: t.targetId }).catch(() => {}); } });
+  await page.control.send('Target.setDiscoverTargets', { discover: true }).catch(() => {});
 
   const started = Date.now();
   cdp.send('Page.navigate', { url }, patience).catch((e) => { seen.navigation = e.message; });
@@ -208,11 +241,11 @@ export async function openPage(browser, url, { width = 1920, height = 1080, user
   seen.waitedTooLong = !loaded || late.length > 0;
   seen.failed.push(...late);
   const main = seen.failed.find((f) => f.url === url.split('#')[0] || f.url === `${url}/`);
-  if (seen.files.size === 0 && main) { over = true; cdp.close(); throw new Error(`The page could not be fetched: ${main.waiting ? `no answer in ${patience / 1000} seconds` : main.error ?? `answer ${main.status}`}`); }
+  if (seen.files.size === 0 && main) { over = true; await page.close(); throw new Error(`The page could not be fetched: ${main.waiting ? `no answer in ${patience / 1000} seconds` : main.error ?? `answer ${main.status}`}`); }
   // Text of scripts that are written inside the page or made while it runs.
   for (const u of seen.unreadable) u.source = await cdp.send('Debugger.getScriptSource', { scriptId: u.scriptId }).then((s) => s.scriptSource, () => undefined);
   seen.picture = Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png' })).data, 'base64');
   seen.detail = detail(seen.picture);
   seen.finalUrl = await cdp.run('location.href').catch(() => url);
-  return { seen, cdp, close: async () => { over = true; cdp.close(); await fetch(`http://127.0.0.1:${browser.port}/json/close/${target.id}`).catch(() => {}); } };
+  return { seen, cdp, close: async () => { over = true; await page.close(); } };
 }

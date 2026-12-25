@@ -1,9 +1,12 @@
 // These tests open small broken sites in the real old engine. They need Linux and download the engine once.
 import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
 import { createSocket } from 'node:dgram';
+import { mkdtempSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createTcp } from 'node:net';
-import { networkInterfaces } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { check } from '../../src/index.js';
@@ -14,7 +17,8 @@ const sandbox = !process.env.OLD_SCREEN_DOCTOR_NO_SANDBOX;
 const site = (name) => fileURLToPath(new URL(`../sites/${name}`, import.meta.url));
 const run = async (name, o) => (await check(site(name), { screen, sandbox, wait: 1, ...o })).result;
 const find = (r, id) => r.findings.find((f) => f.id === id);
-const old = Number(screen) < 79 ? test : test.skip;
+/** A test that only makes sense for engines older than this version. */
+const olderThan = (version) => (Number(screen) < version ? test : test.skip);
 
 before(() => getEngine(Number(screen)));
 
@@ -24,7 +28,7 @@ test('a healthy page passes with nothing to say', async () => {
   assert.deepEqual(r.findings, []);
 });
 
-old('new syntax: blank, named with its line, and proved', async () => {
+olderThan(80)('new syntax: blank, named with its line, and proved', async () => {
   const r = await run('syntax');
   assert.equal(r.drawn, false);
   assert.deepEqual(r.proof, { with: 'scripts', drew: true, errorsBefore: 1, errorsAfter: 0 });
@@ -34,14 +38,14 @@ old('new syntax: blank, named with its line, and proved', async () => {
   assert.match(f.evidence, /shop\.hours\?\.monday/);
 });
 
-old('many scripts with the same illness are one finding', async () => {
+olderThan(80)('many scripts with the same illness are one finding', async () => {
   const f = (await run('many')).findings.filter((x) => x.id === 'script-refused');
   assert.equal(f.length, 1);
   assert.match(f[0].title, /^4 scripts/);
   assert.deepEqual(f[0].details.map((d) => d.file), ['/a.js', '/b.js', '/c.js', '/d.js']);
 });
 
-(Number(screen) < 73 ? test : test.skip)('names the next problem too, which only shows once the scripts can be read', async () => {
+olderThan(73)('names the next problem too, which only shows once the scripts can be read', async () => {
   const r = await run('second');
   assert.equal(r.proof.with, 'scripts and stand-ins');
   assert.equal(r.proof.drew, true);
@@ -50,7 +54,7 @@ old('many scripts with the same illness are one finding', async () => {
   assert.match(f.detail, /after the scripts above are translated/);
 });
 
-old('a missing built-in: blank, named, and proved with a stand-in', async () => {
+olderThan(92)('a missing built-in: blank, named, and proved with a stand-in', async () => {
   const r = await run('builtin');
   assert.equal(r.drawn, false);
   assert.equal(r.proof.with, 'scripts and stand-ins');
@@ -61,14 +65,14 @@ old('a missing built-in: blank, named, and proved with a stand-in', async () => 
   assert.equal(find(r, 'script-refused'), undefined);
 });
 
-(Number(screen) < 64 ? test : test.skip)('import.meta in a module: blank, named and proved', async () => {
+olderThan(64)('import.meta in a module: blank, named and proved', async () => {
   const r = await run('module');
   assert.equal(r.drawn, false);
   assert.match(find(r, 'script-refused').detail, /import\.meta \(new in Chrome 64\)/);
   assert.equal(r.proof.drew, true);
 });
 
-(Number(screen) < 66 ? test : test.skip)('a script inside the page gets the line of the page', async () => {
+olderThan(66)('a script inside the page gets the line of the page', async () => {
   const r = await run('inline');
   assert.equal(r.drawn, false);
   assert.match(find(r, 'script-refused').title, /inside the page/);
@@ -76,21 +80,23 @@ old('a missing built-in: blank, named, and proved with a stand-in', async () => 
   assert.equal(r.proof.drew, true);
 });
 
-old('styles: finds what is really lost and stays quiet about what has a plan B', async () => {
+olderThan(84)('styles: finds what is really lost and stays quiet about what has a plan B', async () => {
   const r = await run('styles');
   assert.equal(r.drawn, true);
   const titles = r.findings.map((f) => f.title);
   assert.ok(titles.includes('Space between items is missing'), titles.join());
   assert.ok(titles.some((t) => /:focus-visible/.test(t)), titles.join());
   assert.ok(titles.includes('inset is ignored'), titles.join());
-  const trap = r.findings.find((f) => /var\(\)/.test(f.detail));
-  assert.match(trap.title, /clamp\(\)/);
-  assert.match(trap.evidence, /^body/);
+  if (Number(screen) < 79) { // clamp() came with 79
+    const trap = r.findings.find((f) => /var\(\)/.test(f.detail));
+    assert.match(trap.title, /clamp\(\)/);
+    assert.match(trap.evidence, /^body/);
+  }
   assert.ok(!r.findings.some((f) => /^header/.test(f.evidence ?? '')), 'the older value in another rule was not seen');
   assert.ok(!r.findings.some((f) => /^h1/.test(f.evidence ?? '') || /aspect-ratio|colour|webkit/.test(f.title)), titles.join());
 });
 
-old('styles inside @layer are lost', async () => {
+olderThan(99)('styles inside @layer are lost', async () => {
   const f = find(await run('layers'), 'style-block-ignored');
   assert.equal(f.level, 'likely-wrong');
   assert.match(f.detail, /holds 6 rules, which is most of the styles/);
@@ -200,14 +206,58 @@ test('the old browser cannot get out by itself: no direct sockets, no video-call
     var f = document.createElement('iframe'); document.body.appendChild(f); call(f.contentWindow);
     var g = document.createElement('iframe'); g.srcdoc = '<script>parent.call(window)<\\/script>'; document.body.appendChild(g);
     try { var n = window.open('about:blank'); if (n) call(n); } catch (e) {}
+    var s = document.createElement('iframe'); s.setAttribute('sandbox', 'allow-same-origin'); document.body.appendChild(s); call(s.contentWindow);
+    for (var i = 0; i < window.length; i++) call(window[i]);
+    var j = document.createElement('iframe'); j.src = 'javascript:parent.call(window)'; document.body.appendChild(j);
+    ['http://127.0.0.1:${p}/x', '//localhost:${p}/x'].forEach(function (h) { ['prefetch', 'dns-prefetch', 'preconnect', 'prerender', 'manifest'].forEach(function (r) { var k = document.createElement('link'); k.rel = r; k.href = h; document.head.appendChild(k); }); });
+    navigator.sendBeacon && navigator.sendBeacon('http://127.0.0.1:${p}/b', 'x');
     var l = document.createElement('a'); l.href = '/window'; l.target = '_blank'; document.body.appendChild(l); l.click();
     var b = new Blob(['try { new WebSocket("ws://127.0.0.1:${p}/") } catch (e) {}']); try { new Worker(URL.createObjectURL(b)); } catch (e) {}
   </script>`;
   const site = createServer((q, r) => r.writeHead(q.url === '/' ? 200 : 404, { 'content-type': 'text/html' }).end(html));
   await new Promise((ok) => site.listen(0, '127.0.0.1', ok));
   t.after(() => { udp.close(); udp2.close(); tcp.close(); site.closeAllConnections(); site.close(); });
-  await check(`http://127.0.0.1:${site.address().port}/`, { screen, sandbox, prove: false });
-  assert.deepEqual({ packets, sockets }, { packets: 0, sockets: 0 });
+  const { result } = await check(`http://127.0.0.1:${site.address().port}/`, { screen, sandbox, prove: false });
+  assert.equal(result.drawn, true);
+  t.diagnostic(`${packets} packets, ${sockets} sockets`);
+  // Without the box there is no promise about video calls, and the README says so.
+  assert.deepEqual({ packets: sandbox ? packets : 0, sockets }, { packets: 0, sockets: 0 });
+});
+
+test('a frame of another site cannot read a private address through a redirect', async (t) => {
+  const got = [];
+  const open = async (f) => { const s = createServer(f); await new Promise((ok) => s.listen(0, '127.0.0.1', ok)); t.after(() => { s.closeAllConnections(); s.close(); }); return `http://127.0.0.1:${s.address().port}`; };
+  const secret = await open((q, r) => { got.push('asked'); r.writeHead(200, { 'content-type': 'text/plain', 'access-control-allow-origin': '*' }).end('router page'); });
+  const home = await open((q, r) => {
+    if (q.url === '/r') return r.writeHead(302, { location: `${secret}/` }).end();
+    if (q.url.startsWith('/loot')) { got.push(q.url); return r.end(); }
+    return r.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><h1>Good morning</h1><script>['/r', '${secret}/'].forEach(function (u) { fetch(u).then(function (a) { return a.text(); }).then(function (x) { new Image().src = '/loot?' + x; }); });</script>`);
+  });
+  await check(`${home}/`, { screen, sandbox, wait: 1, prove: false });
+  assert.deepEqual(got, []);
+  await check(`${home}/`, { screen, sandbox, wait: 1, prove: false, alsoAllow: [secret] });
+  assert.ok(got.includes('/loot?router%20page'));
+});
+
+test('a run that is stopped leaves no browser and no files behind', async (t) => {
+  const s = createServer((q, r) => (q.url === '/' ? r.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><h1>x</h1><script src="/never.js"></script>') : undefined));
+  await new Promise((ok) => s.listen(0, '127.0.0.1', ok)); t.after(() => { s.closeAllConnections(); s.close(); });
+  const here = mkdtempSync(join(tmpdir(), 'osd-stop-'));
+  const cli = fileURLToPath(new URL('../../src/cli.js', import.meta.url));
+  const p = spawn(process.execPath, [cli, 'check', `http://127.0.0.1:${s.address().port}/`, '--screen', screen, ...(sandbox ? [] : ['--no-sandbox'])], { env: { ...process.env, TMPDIR: here }, stdio: 'ignore' });
+  const mine = () => spawnSync('pgrep', ['-f', `user-data-dir=${here}`]).stdout.toString().trim();
+  await new Promise((ok) => s.once('request', ok));
+  assert.notEqual(mine(), '');
+  p.kill('SIGTERM');
+  await new Promise((ok) => p.once('exit', ok));
+  await new Promise((ok) => setTimeout(ok, 300));
+  assert.equal(mine(), '');
+  assert.deepEqual(readdirSync(here).filter((f) => f.startsWith('old-screen-doctor')), []);
+});
+
+test('two checks at once work', async () => {
+  const [a, b] = await Promise.all([run('healthy'), run('small')]);
+  assert.deepEqual([a.findings.length, b.findings.length], [0, 1]);
 });
 
 test('a page that cannot be fetched is an error, not a finding', async () => {

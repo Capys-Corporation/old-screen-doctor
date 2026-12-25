@@ -63,4 +63,6 @@ async function main() {
   else if (o['fail-on'] !== 'never' && (w || (o['fail-on'] === 'please-check' && c))) process.exitCode = 1;
 }
 
-main().catch((e) => { process.stderr.write(`Could not check: ${e.message}\n`); process.exitCode = 2; });
+main().catch((e) => { process.stderr.write(`Could not check: ${e.message}\n`); process.exitCode = 2; })
+  // Downloads that are still hanging must not keep the command open. The server for assistants has to stay, of course.
+  .finally(() => { if (process.argv[2] !== 'mcp') setTimeout(() => process.exit(), 300); });

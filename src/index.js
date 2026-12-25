@@ -16,7 +16,7 @@ const short = (url, base) => { try { const u = new URL(url), b = new URL(base); 
 const list = (items, most = 4) => items.slice(0, most).join(', ') + (items.length > most ? ` and ${items.length - most} more` : '');
 // Losing these changes how something moves or which font shape is used, not whether you can use the page.
 const DECORATION = new Set(['@starting-style', '@view-transition', '@font-feature-values', '@font-palette-values', '@counter-style']);
-const buildHint = (chrome) => `Set the target of your build tool to chrome${chrome} (for example Vite "build.target", esbuild "--target", Babel "targets") and check that it also translates the packages in node_modules.`;
+const buildHint = (chrome, next) => (next ? `This site is made with Next.js. Put "browserslist": "chrome ${chrome}" in package.json, and name packages that are still too new in "transpilePackages".` : `Set the target of your build tool to chrome${chrome} (for example Vite "build.target", esbuild "--target", Babel "targets") and check that it also translates the packages in node_modules.`);
 
 /* Runs inside the old browser, so it is written in old JavaScript. */
 /* eslint-disable no-var */
@@ -121,12 +121,20 @@ export async function check(target, { screen = 63, path, sandbox = true, width =
         proof?.drew ? `Proved: with translated ${proof.name} the same page draws in the same browser.` : known ? 'The page draws nothing. The causes below were found, but translating the files did not make it draw, so there may be another cause.' : 'The page draws nothing, and no cause to do with its age was found. It may be blank in a new browser too, need a sign-in, or need longer to load.',
         { where: main, evidence: `Only ${(seen.detail * 100).toFixed(2)}% of the picture has any detail.` });
     }
-    for (const r of refused) {
+    const next = [...seen.files.keys()].some((u) => u.includes('/_next/'));
+    const hint = buildHint(chrome, next);
+    const reasons = (rs) => { const all = new Map(); for (const r of rs) for (const f of r.found) if (!all.has(f.name)) all.set(f.name, f.since); return [...all].map(([n, s]) => `${n} (new in Chrome ${s})`); };
+    const details = (r) => ({ file: short(r.url, main), found: r.found.map(({ name, since: s, line, column, count }) => ({ name, since: s, line, column: column + 1, count })) });
+    // Many files with the same illness are one finding, not many.
+    const groups = refused.length > 3 ? [refused] : refused.map((r) => [r]);
+    for (const g of groups) {
+      const r = g.find((x) => x.found.length) ?? g[0];
       const name = short(r.url, main);
       const worst = r.found[0];
-      add('script-refused', 'likely-wrong', `${r.inPage ? 'A script inside the page' : name} cannot be read, so none of it runs`,
-        worst ? `It uses ${list(r.found.map((f) => `${f.name} (new in Chrome ${f.since})`), 3)}.` : `The engine refused it${r.error ? `: ${r.error}` : ''}. We could not name the reason.`,
-        { where: worst ? `${name}:${worst.line}:${worst.column + 1}` : name, evidence: worst?.code ?? null, howToFix: buildHint(chrome), details: r.found.map(({ name: n, since: s, line, column, count }) => ({ name: n, since: s, line, column: column + 1, count })) });
+      const why = reasons(g);
+      add('script-refused', 'likely-wrong', g.length > 1 ? `${g.length} scripts cannot be read, so none of them run` : `${r.inPage ? 'A script inside the page' : name} cannot be read, so none of it runs`,
+        `${why.length ? `${g.length > 1 ? 'They use' : 'It uses'} ${list(why, 3)}.` : `The engine refused it${r.error ? `: ${r.error}` : ''}. We could not name the reason.`}${g.length > 1 ? ' The first one is shown here; the JSON report lists them all.' : ''}`,
+        { where: worst ? `${name}:${worst.line}:${worst.column + 1}` : name, evidence: worst?.code ?? null, howToFix: hint, details: g.map(details) });
     }
     for (const m of missing.values()) {
       add('missing-built-in', 'likely-wrong', `${m.name} does not exist here`, `It came with Chrome ${m.since}. The script stops at this point${m.count > 1 ? `; it happened ${m.count} times` : ''}.`,

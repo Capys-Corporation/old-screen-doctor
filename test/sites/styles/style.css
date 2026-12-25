@@ -6,3 +6,5 @@ h1 { font-size: 60px; font-size: clamp(40px, 6vw, 96px); margin: 0; }
 p { inset: 0; padding: var(--plain); }
 @supports (display: grid) and (gap: 1px) { p { aspect-ratio: 1; } }
 nav { -webkit-box-shadow: none; colour: red; }
+header { font-size: clamp(20px, 3vw, 40px); }
+html body header { font-size: 34px; }

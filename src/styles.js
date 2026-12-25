@@ -78,6 +78,10 @@ function askEngine(q) {
       for (var i = 0; i < all.length && i < 400; i++) {
         var shown = getComputedStyle(all[i]);
         var kind = all[i].children.length > 1 && all[i].offsetWidth && /flex|grid/.exec(shown.display);
+        if (kind) { // margins on the parts already make the space
+          var part = getComputedStyle(all[i].children[1]), before = getComputedStyle(all[i].children[0]);
+          if (parseFloat(part.marginLeft) || parseFloat(part.marginTop) || parseFloat(before.marginRight) || parseFloat(before.marginBottom)) kind = null;
+        }
         if (kind) { r[kind[0] === 'flex' ? 'gap' : 'grid'] += 1; if (!r.sample) r.sample = all[i].tagName.toLowerCase() + (all[i].id ? '#' + all[i].id : ''); }
       }
     } catch (e) { r.count = 0; }
@@ -85,6 +89,31 @@ function askEngine(q) {
   });
   return out;
 }
+
+/* Runs inside the old browser. Counts the things that no other rule looks after. */
+function askCovered(list) {
+  return list.map(function (q) {
+    var left = 0;
+    try {
+      var all = document.querySelectorAll(q.selector), other = q.others.join(',');
+      for (var i = 0; i < all.length && i < 400; i++) { var ok = false; try { ok = other && all[i].matches(other); } catch (e) { ok = false; } if (!ok) left += 1; }
+    } catch (e) { left = 1; }
+    return left;
+  });
+}
+
+const PSEUDO = /::?(before|after|first-line|first-letter|placeholder|selection|marker|backdrop)\b/gi;
+const STATE = /:(hover|focus|active|visited|focus-within)\b/gi;
+const plain = (s) => s.replace(PSEUDO, '').replace(/::-webkit-[\w-]+(\([^)]*\))?/g, '');
+/** Which part of a thing a selector is about: itself, or its ::before, and in which state. */
+const part = (s) => [...(s.match(PSEUDO) ?? []).slice(-1).map((x) => x.replace(/^:+/, '')), ...(s.match(STATE) ?? []).slice(-1)].join().toLowerCase();
+
+const OLDER_WAY = {
+  inset: ['top', 'left', 'right', 'bottom'], 'margin-inline': ['margin-left', 'margin-right'], 'margin-block': ['margin-top', 'margin-bottom'], 'padding-inline': ['padding-left', 'padding-right'], 'padding-block': ['padding-top', 'padding-bottom'],
+  'inset-inline': ['left', 'right'], 'inset-block': ['top', 'bottom'], 'inline-size': ['width'], 'block-size': ['height'], 'aspect-ratio': ['height', 'min-height', 'padding-top', 'padding-bottom'], translate: ['transform'], scale: ['transform'], rotate: ['transform'],
+};
+/** The same property, its short form, and the older way to write it. */
+const olderWays = (prop) => new Set([prop, prop.split('-')[0], ...(OLDER_WAY[prop] ?? OLDER_WAY[prop.replace(/-(start|end)$/, '')] ?? []), ...(prop === 'background' ? ['background-color', 'background-image'] : [])]);
 
 const uniq = (list, key) => { const map = new Map(); return [list.map((x) => { const k = key(x); if (!map.has(k)) map.set(k, [map.size, x]); return map.get(k)[0]; }), () => [...map.values()].map(([, x]) => x)]; };
 const functionsIn = (value) => [...value.matchAll(/([a-z][a-z-]*)\(/gi)].map((m) => m[1].toLowerCase());
@@ -122,6 +151,7 @@ export async function checkStyles(cdp, sheets, chrome) {
     if (old) { old.uses += 1; old.count = Math.max(old.count, count); if (extra.beatsFallback) old.beatsFallback = true; if (old.where.length < 5) old.where.push(place); } else found.set(key, { kind, name, since: n, count, uses: 1, where: [place], ...extra });
   };
 
+  const works = [], doubts = [];
   let c = 0, p = 0;
   live.forEach((r, i) => {
     const answers = r.conditions.map((cond) => [cond, said.conditions[conditionIds[c++]]]);
@@ -137,6 +167,7 @@ export async function checkStyles(cdp, sheets, chrome) {
       if (top) note('selector', top[0], top[1], s.count, place, { rules: 1 });
       return;
     }
+    r.declarations.forEach((d, k) => { if (answersFor[k] !== false) works.push([d.prop, r.selector]); });
     r.declarations.forEach((d, k) => {
       if (/^(gap|grid-gap|row-gap|column-gap)$/.test(d.prop)) {
         const spot = { ...place, line: d.line, text: `${place.text} { ${d.prop}: ${d.value} }` };
@@ -151,9 +182,12 @@ export async function checkStyles(cdp, sheets, chrome) {
       if (other && !d.usesVar) return; // the older value next to it is used, as the author planned
       if (!s.count) return;
       const fn = functionsIn(d.filled).find((f) => since.cssFunction(f) === n);
-      note('declaration', since.property(d.prop) === n ? d.prop : fn ? `${fn}()` : `${d.prop}: ${d.value}`, n, s.count, { ...place, line: d.line, text: `${place.text} { ${d.prop}: ${d.value} }`.slice(0, 160) }, { beatsFallback: d.usesVar && other, touch: TOUCH.test(d.prop) });
+      doubts.push({ prop: d.prop, selector: r.selector, trap: d.usesVar && other, tell: (count) => note('declaration', since.property(d.prop) === n ? d.prop : fn ? `${fn}()` : `${d.prop}: ${d.value}`, n, count, { ...place, line: d.line, text: `${place.text} { ${d.prop}: ${d.value} }`.slice(0, 160) }, { beatsFallback: d.usesVar && other, touch: TOUCH.test(d.prop) }) });
     });
   });
+  // An author can also give the older value in another rule, or in a file made for old screens. Then nothing is lost.
+  const questions = doubts.map((d) => { const ways = olderWays(d.prop); return { selector: plain(d.selector).replace(STATE, ''), others: d.trap ? [] : [...new Set(works.filter(([q, s]) => ways.has(q) && part(s) === part(d.selector)).map(([, s]) => plain(s).replace(STATE, '')))] }; });
+  if (questions.length) (await cdp.run(askCovered, questions)).forEach((left, i) => { if (left) doubts[i].tell(left); });
   for (const r of rules.filter((x) => x.nested && chrome < 112)) note('nesting', 'rules written inside other rules', 112, 0, { url: r.url, line: r.line, text: r.selector.replace(/\s+/g, ' ').slice(0, 100) });
   for (const a of atRules) if (since.atRule(a.name) > chrome && (a.block ? a.rules : true) && a.name !== 'property') note('at-rule', `@${a.name}`, since.atRule(a.name), 0, { url: a.url, line: a.line, text: `@${a.name} ${a.params}`.slice(0, 100) }, { lost: a.rules });
   return { found: [...found.values()].sort((a, b) => b.count * b.uses - a.count * a.uses), unreadable, things: said.total, rules: rules.length };

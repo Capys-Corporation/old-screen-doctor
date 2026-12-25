@@ -8,7 +8,7 @@ import { deflateSync, gzipSync } from 'node:zlib';
 import { SCREENS, ENGINES, pickEngine } from '../src/engines.js';
 import { fetchOnce, isPrivateAddress, reason } from '../src/fetcher.js';
 import { decodePng, detail, isBlank } from '../src/png.js';
-import { clean, toMarkdown, toText } from '../src/print.js';
+import { clean, proofLine, toMarkdown, toText } from '../src/print.js';
 import { inlineScripts, makeTranslator } from '../src/repair.js';
 import { toHtml } from '../src/report.js';
 import { openTarget, serveFolder } from '../src/target.js';
@@ -98,6 +98,14 @@ test('translates scripts, scripts inside the page and styles, and drops old fing
   assert.equal(js('const = 5'), 'const = 5');
   assert.equal(t.problems.length, 1);
   assert.equal(inlineScripts('<p>\n<script>\nx</script><script src=a></script>')[0].line, 2);
+});
+
+test('says what the second look showed', () => {
+  const say = (drew, a, b) => proofLine({ proof: { with: 'scripts', drew, errorsBefore: a, errorsAfter: b } });
+  assert.equal(say(true, 1, 0), 'Proof: with translated scripts, the page draws and the script fault is gone, in the same browser.');
+  assert.equal(say(false, 10, 0), 'Proof: with translated scripts, all 10 script faults are gone, in the same browser.');
+  assert.equal(say(false, 10, 2), 'Proof: with translated scripts, 10 script faults became 2, in the same browser.');
+  assert.equal(proofLine({ proof: null }), null);
 });
 
 const sample = { tool: 'old-screen-doctor', version: '0', target: 'https://example.com/\u001b[2J', checkedAt: '2026-01-01T00:00:00Z', summary: { likelyWrong: 1, pleaseCheck: 0, notes: 0 }, drawn: false, proof: null, screen: { chrome: 63, width: 1, height: 1, likeTvs: [] }, notChecked: ['x'],

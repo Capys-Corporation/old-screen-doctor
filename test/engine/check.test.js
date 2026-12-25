@@ -34,6 +34,13 @@ old('new syntax: blank, named with its line, and proved', async () => {
   assert.match(f.evidence, /shop\.hours\?\.monday/);
 });
 
+old('many scripts with the same illness are one finding', async () => {
+  const f = (await run('many')).findings.filter((x) => x.id === 'script-refused');
+  assert.equal(f.length, 1);
+  assert.match(f[0].title, /^4 scripts/);
+  assert.deepEqual(f[0].details.map((d) => d.file), ['/a.js', '/b.js', '/c.js', '/d.js']);
+});
+
 old('a missing built-in: blank, named, and proved with a stand-in', async () => {
   const r = await run('builtin');
   assert.equal(r.drawn, false);
@@ -70,6 +77,7 @@ old('styles: finds what is really lost and stays quiet about what has a plan B',
   const trap = r.findings.find((f) => /var\(\)/.test(f.detail));
   assert.match(trap.title, /clamp\(\)/);
   assert.match(trap.evidence, /^body/);
+  assert.ok(!r.findings.some((f) => /^header/.test(f.evidence ?? '')), 'the older value in another rule was not seen');
   assert.ok(!r.findings.some((f) => /^h1/.test(f.evidence ?? '') || /aspect-ratio|colour|webkit/.test(f.title)), titles.join());
 });
 

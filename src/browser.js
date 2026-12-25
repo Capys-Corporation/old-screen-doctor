@@ -202,7 +202,7 @@ export async function openPage(browser, url, { width = 1920, height = 1080, user
   seen.waitedTooLong = !(loaded && pending === 0);
   seen.failed.push(...onTheWay);
   const main = seen.failed.find((f) => f.url === url.split('#')[0] || f.url === `${url}/`);
-  if (seen.files.size === 0 && main) { over = true; cdp.close(); throw new Error(`The page could not be fetched: ${main.error ?? `answer ${main.status}`}`); }
+  if (seen.files.size === 0 && main) { over = true; cdp.close(); throw new Error(`The page could not be fetched: ${main.waiting ? `no answer in ${patience / 1000} seconds` : main.error ?? `answer ${main.status}`}`); }
   // Text of scripts that are written inside the page or made while it runs.
   for (const u of seen.unreadable) u.source = await cdp.send('Debugger.getScriptSource', { scriptId: u.scriptId }).then((s) => s.scriptSource, () => undefined);
   seen.picture = Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png' })).data, 'base64');

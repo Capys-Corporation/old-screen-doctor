@@ -25,7 +25,7 @@ test('leaves font and animation blocks out and survives a broken file', () => {
 });
 
 /** A stand-in engine: understands what the test says it does. */
-const engine = (no, { selectors = {}, conditions = {} } = {}) => ({ run: async (_, q) => ({
+const engine = (no, { selectors = {}, conditions = {}, covered = () => 2 } = {}) => ({ run: async (_, q) => (Array.isArray(q) ? q.map(covered) : {
   total: 10, pairs: q.pairs.map(([p, v]) => !no.some((n) => p === n || v.includes(n))), conditions: q.conditions.map((c) => conditions[c[1]] ?? true),
   selectors: q.selectors.map((s) => ({ ok: true, count: 2, gap: 0, sample: '', ...selectors[s] })),
 }) });
@@ -63,6 +63,16 @@ test('says nothing about a gap that has nothing to separate, and finds it in a g
   assert.deepEqual(await run('.btn{gap:10px}', ['gap']), []);
   const [f] = await run('.g{gap:10px}', ['gap'], { selectors: { '.g': { grid: 1, sample: 'ul' } } });
   assert.equal(f.kind, 'grid-gap');
+});
+
+test('is quiet when another rule gives the older value, also under its older name', async () => {
+  let asked;
+  const covered = (q) => { asked = q; return q.others.length ? 0 : 2; };
+  assert.deepEqual(await run('h1{font-size:clamp(1px,2vw,3px)}.old h1{font-size:60px}', ['clamp('], { covered }), []);
+  assert.deepEqual(asked, { selector: 'h1', others: ['.old h1'] });
+  assert.deepEqual(await run('.a{inset:0}.a{top:0;left:0}', ['inset'], { covered }), []);
+  assert.deepEqual(await run('.a{margin-inline:auto}.a{margin:0 auto}', ['margin-inline'], { covered }), []);
+  assert.equal((await run('.a{inset:0}.a::before{top:0}', ['inset'], { covered })).length, 1);
 });
 
 test('tells finishing touches from styles that hold the page together', async () => {

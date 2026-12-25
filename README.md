@@ -30,7 +30,7 @@ It is free, needs no account, uses no AI service, and sends us nothing.
 |---|---|
 | **A blank screen, and why** | One `?.` in one file is enough: an old engine then refuses the whole file. |
 | **Missing parts of the language** | `Array.at`, `Object.fromEntries`, `globalThis`, `ResizeObserver`. A build target does not add these. |
-| **Styles that are ignored** | `clamp()`, `inset`, `@layer`, `:has()`, and space between items in a flex row. Only styles that touch something on your page, and only when no older value stands next to them. |
+| **Styles that are ignored** | `clamp()`, `inset`, `@layer`, `:has()`, and space between items in a flex row. Only styles that touch something on your page, and only when no older value stands next to them. Finishing touches are kept in one line. |
 | **The trap with variables** | `padding: 40px; padding: var(--x)`, where `--x` holds a `clamp()`. The old value does **not** save you, because the browser finds out too late. |
 | **Small text** | Text under 20 pixels at 1920x1080, the smallest size in LG's guide for TVs. |
 

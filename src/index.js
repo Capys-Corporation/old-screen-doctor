@@ -137,7 +137,8 @@ export async function check(target, { screen = 63, path, sandbox = true, width =
       add('script-error', fixedOthers ? 'likely-wrong' : 'please-check', 'A script stopped with an error', fixedOthers ? 'It goes away when the scripts are translated, so it comes from the age of the browser.' : 'We could not tell if this has to do with the age of the browser. Check if it also happens in a new one.', { where: `${short(e.url, main)}:${e.line}:${e.column + 1}`, evidence: e.message });
     }
 
-    for (const s of styles.found.slice(0, 12)) {
+    const touches = styles.found.filter((s) => s.touch);
+    for (const s of styles.found.filter((x) => !x.touch).slice(0, 12)) {
       const w = s.where[0];
       const touched = s.count ? `${s.count} ${s.count === 1 ? 'thing' : 'things'} on this page` : null;
       const base = { where: `${short(w.url, main)}:${w.line}`, evidence: w.text, uses: s.uses };
@@ -148,8 +149,10 @@ export async function check(target, { screen = 63, path, sandbox = true, width =
       else if (s.kind === 'selector') add('style-rule-ignored', 'please-check', `Rules with ${s.name} are dropped whole`, `${s.name} came with Chrome ${s.since}. One unknown part drops the complete rule, also for the other selectors in it.`, { ...base, howToFix: `Put the ${s.name} part in a rule of its own.` });
       else if (s.kind === 'media') add('style-rule-ignored', 'please-check', 'A screen-size rule is not understood', `The form with < and > came with Chrome 104, so ${s.name} never applies.`, { ...base, howToFix: 'Write min-width or max-width.' });
       else if (s.kind === 'flex-gap') add('style-ignored', 'please-check', 'Space between items is missing', `gap in a flex row came with Chrome 84. ${touched} ${s.count === 1 ? 'sits' : 'sit'} against each other${s.sample ? `, for example <${s.sample}>` : ''}.`, { ...base, howToFix: 'Use margins on the items, or grid with grid-gap.' });
-      else add('style-ignored', s.beatsFallback ? 'please-check' : 'note', `${s.name} is ignored`, `It came with Chrome ${s.since} and touches ${touched}.${s.beatsFallback ? ' The older value next to it does not help: a value with var() always wins first and only then fails.' : ''}`, { ...base, howToFix: s.beatsFallback ? 'Put the new value inside @supports, so that the older one stays in use.' : 'Give an older value first, on the line above.' });
+      else if (s.kind === 'grid-gap') add('style-ignored', 'please-check', 'Space between items is missing', `gap in a grid came with Chrome 66; before that it was called grid-gap. ${touched} ${s.count === 1 ? 'has' : 'have'} no space between the parts.`, { ...base, howToFix: 'Write grid-gap on the line above.' });
+      else add('style-ignored', 'please-check', `${s.name} is ignored`, `It came with Chrome ${s.since} and touches ${touched}.${s.beatsFallback ? ' The older value next to it does not help: a value with var() always wins first and only then fails.' : ''}`, { ...base, howToFix: s.beatsFallback ? 'Put the new value inside @supports, so that the older one stays in use.' : 'Give an older value first, on the line above.' });
     }
+    if (touches.length) add('finishing-touches', 'note', `${touches.length} finishing ${touches.length === 1 ? 'touch is' : 'touches are'} ignored`, `${list(touches.map((s) => s.name), 8)}. The page looks a little plainer, but nothing moves out of place.`, { where: `${short(touches[0].where[0].url, main)}:${touches[0].where[0].line}`, evidence: touches[0].where[0].text });
     if (styles.unreadable.length) add('style-unreadable', 'note', 'A style file has a mistake in it', styles.unreadable[0].message, { where: short(styles.unreadable[0].url, main) });
 
     if (!blank && text?.small) {
@@ -157,9 +160,9 @@ export async function check(target, { screen = 63, path, sandbox = true, width =
     }
     const own = seen.failed.filter((f) => !/favicon/.test(f.url));
     // Without its own scripts and styles we did not see the page that visitors see.
-    const lost = own.filter((f) => f.error && (f.kind === 'Stylesheet' || (f.kind === 'Script' && new URL(f.url).origin === new URL(seen.finalUrl ?? main).origin)));
-    if (lost.length) add('page-incomplete', 'please-check', 'The page did not load completely, so there is no verdict', `${lost.length} style or script ${lost.length === 1 ? 'file' : 'files'} did not arrive, also not the second time. Check the connection and try again.`, { where: short(lost[0].url, main), evidence: list(lost.map((f) => `${short(f.url, main)}: ${f.error}`), 3) });
-    else if (own.length) add('file-missing', 'note', `${own.length} ${own.length === 1 ? 'file' : 'files'} did not arrive`, 'This is not about the age of the browser, but it can change what you see.', { where: short(own[0].url, main), evidence: list(own.map((f) => `${short(f.url, main)} (${f.error ?? f.status})`), 3) });
+    const lost = own.filter((f) => (f.error || f.waiting) && (f.kind === 'Stylesheet' || (f.kind === 'Script' && new URL(f.url).origin === new URL(seen.finalUrl ?? main).origin)));
+    if (lost.length) add('page-incomplete', 'please-check', 'The page did not load completely, so there is no verdict', `${lost.length} style or script ${lost.length === 1 ? 'file' : 'files'} did not arrive, also not the second time. Check the connection and try again.`, { where: short(lost[0].url, main), evidence: list(lost.map((f) => `${short(f.url, main)}: ${f.error ?? 'still on its way after 40 seconds'}`), 3) });
+    else if (own.length) add('file-missing', 'note', `${own.length} ${own.length === 1 ? 'file' : 'files'} did not arrive`, 'This is not about the age of the browser, but it can change what you see.', { where: short(own[0].url, main), evidence: list(own.map((f) => `${short(f.url, main)} (${f.error ?? f.status ?? 'still on its way'})`), 3) });
 
     if (seen.blocked.length) notChecked.push(`${seen.blocked.length} ${seen.blocked.length === 1 ? 'request that sends' : 'requests that send'} data (${list([...new Set(seen.blocked.map((b) => `${b.method} ${short(b.url, main)}`))], 2)}): this tool only reads, so it stopped them.`);
     if (seen.waitedTooLong) notChecked.push('The page was still loading after 40 seconds; it was judged as it stood.');

@@ -53,6 +53,23 @@ test('counts what a block with a new name takes away', async () => {
   assert.equal(f.lost, 2);
 });
 
+test('names the part of a selector that is really unknown', async () => {
+  const selectors = { ':focus:not(:focus-visible)': { ok: false }, 'p:not(.a, .b)': { ok: false } };
+  const found = await run(':focus:not(:focus-visible){outline:0}p:not(.a, .b){color:red}', [], { selectors });
+  assert.deepEqual(found.map((f) => [f.name, f.since]).sort(), [[':focus-visible', 86], [':not() with a list', 88]]);
+});
+
+test('says nothing about a gap that has nothing to separate, and finds it in a grid', async () => {
+  assert.deepEqual(await run('.btn{gap:10px}', ['gap']), []);
+  const [f] = await run('.g{gap:10px}', ['gap'], { selectors: { '.g': { grid: 1, sample: 'ul' } } });
+  assert.equal(f.kind, 'grid-gap');
+});
+
+test('tells finishing touches from styles that hold the page together', async () => {
+  const found = await run('h1{text-wrap:balance;inset:0}', ['text-wrap', 'inset']);
+  assert.deepEqual(found.map((f) => [f.name, f.touch]).sort(), [['inset', false], ['text-wrap', true]]);
+});
+
 test('finds the space that goes missing in a flex row', async () => {
   const [f] = await run('.row{display:flex;gap:1rem}', ['gap'], { selectors: { '.row': { gap: 1, sample: 'nav' } } });
   assert.equal(f.kind, 'flex-gap');

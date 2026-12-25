@@ -128,7 +128,7 @@ export async function openPage(browser, url, { width = 1920, height = 1080, user
   const target = await r.json();
   const cdp = await Cdp.connect(target.webSocketDebuggerUrl);
   const seen = { url, files: new Map(), errors: [], unreadable: [], blocked: [], failed: [] };
-  const scripts = new Map();
+  const scripts = new Map(), onTheWay = new Set();
   let pending = 0, lastChange = Date.now(), loaded = false, over = false;
 
   await Promise.all(['Page', 'Network', 'Runtime', 'Debugger'].map((d) => cdp.send(`${d}.enable`)));
@@ -153,6 +153,8 @@ export async function openPage(browser, url, { width = 1920, height = 1080, user
       return answer.fail('BlockedByClient').catch(() => answer.fail('Failed')).catch(() => {});
     }
     pending += 1; lastChange = Date.now();
+    const waiting = { url: link, kind, waiting: true };
+    onTheWay.add(waiting);
     try {
       const key = `${request.method} ${link}`;
       if (!cache.has(key)) {
@@ -178,7 +180,7 @@ export async function openPage(browser, url, { width = 1920, height = 1080, user
     } catch (e) {
       if (!over) seen.failed.push({ url: link, kind, error: e.message });
       await answer.fail('Failed').catch(() => {});
-    } finally { pending -= 1; lastChange = Date.now(); }
+    } finally { onTheWay.delete(waiting); pending -= 1; lastChange = Date.now(); }
   });
 
   if (userAgent) await cdp.send('Network.setUserAgentOverride', { userAgent });
@@ -198,6 +200,7 @@ export async function openPage(browser, url, { width = 1920, height = 1080, user
     if (loaded && pending === 0 && Date.now() - lastChange > settle) break;
   }
   seen.waitedTooLong = !(loaded && pending === 0);
+  seen.failed.push(...onTheWay);
   const main = seen.failed.find((f) => f.url === url.split('#')[0] || f.url === `${url}/`);
   if (seen.files.size === 0 && main) { over = true; cdp.close(); throw new Error(`The page could not be fetched: ${main.error ?? `answer ${main.status}`}`); }
   // Text of scripts that are written inside the page or made while it runs.

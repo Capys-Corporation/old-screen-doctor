@@ -68,7 +68,7 @@ function askEngine(q) {
     out.conditions.push(ok);
   });
   q.selectors.forEach(function (s) {
-    var r = { ok: true, count: 0, gap: 0, sample: '' };
+    var r = { ok: true, count: 0, gap: 0, grid: 0, sample: '' };
     // Parts such as ::before cannot be looked up, but the element they belong to can.
     var plain = s.replace(/::?(before|after|first-line|first-letter|placeholder|selection|marker|backdrop)\b/g, '').replace(/::-webkit-[\w-]+(\([^)]*\))?/g, '').replace(/:(hover|focus|active|visited|focus-within)\b/g, '');
     try { document.querySelector(s); } catch (e) { r.ok = false; }
@@ -77,7 +77,8 @@ function askEngine(q) {
       r.count = all.length;
       for (var i = 0; i < all.length && i < 400; i++) {
         var shown = getComputedStyle(all[i]);
-        if (/flex/.test(shown.display) && all[i].children.length > 1 && all[i].offsetWidth) { r.gap += 1; if (!r.sample) r.sample = all[i].tagName.toLowerCase() + (all[i].id ? '#' + all[i].id : ''); }
+        var kind = all[i].children.length > 1 && all[i].offsetWidth && /flex|grid/.exec(shown.display);
+        if (kind) { r[kind[0] === 'flex' ? 'gap' : 'grid'] += 1; if (!r.sample) r.sample = all[i].tagName.toLowerCase() + (all[i].id ? '#' + all[i].id : ''); }
       }
     } catch (e) { r.count = 0; }
     out.selectors.push(r);
@@ -94,7 +95,14 @@ export function declarationSince(prop, value) {
   return found.length ? Math.max(...found) : undefined;
 }
 
-const selectorNames = (s) => [...s.matchAll(/::?([a-z-]+)/gi)].map((m) => m[1].toLowerCase());
+/** Parts of a selector that came later than our oldest engine: [name, version]. */
+const newParts = (s) => [
+  ...[...s.matchAll(/::?([a-z-]+)/gi)].map((m) => [`:${m[1].toLowerCase()}`, since.selector(m[1].toLowerCase())]),
+  ...(/:not\([^()]*[,\s>+~][^()]*\)/i.test(s) ? [[':not() with a list', 88]] : []),
+];
+
+// Without these the page looks a little plainer, but everything is where it should be.
+const TOUCH = /^(text-(wrap|underline|decoration|box|spacing|autospace)|scroll-|scrollbar-|overscroll-|backdrop-filter|accent-color|color-scheme|font-(optical|variation|synthesis|palette|variant|size-adjust|kerning|display)|content-visibility|contain|will-change|view-|transition-|animation-|interpolate-|hyphen|hanging-|outline-offset|touch-action|user-select|print-color|forced-color|math-|image-|line-break|word-|caret-|field-sizing|interactivity|corner-|mask-|d$)/;
 
 /** @returns list of { kind, name, since, count (elements touched), uses, where, sample } */
 export async function checkStyles(cdp, sheets, chrome) {
@@ -125,13 +133,17 @@ export async function checkStyles(cdp, sheets, chrome) {
     if (answers.some(([, a]) => a !== true)) return; // not in use on this screen
     if (!s.ok) {
       if (VENDOR.test(r.selector)) return;
-      const names = selectorNames(r.selector).map((n) => [n, since.selector(n) ?? (n === 'not' ? 88 : undefined)]).filter(([, n]) => n > chrome);
-      const top = names.sort((a, b) => b[1] - a[1])[0];
-      if (top) note('selector', `:${top[0]}`, top[1], s.count, place, { rules: 1 });
+      const top = newParts(r.selector).filter(([, n]) => n > chrome).sort((a, b) => b[1] - a[1])[0];
+      if (top) note('selector', top[0], top[1], s.count, place, { rules: 1 });
       return;
     }
     r.declarations.forEach((d, k) => {
-      if (/^(gap|grid-gap|row-gap|column-gap)$/.test(d.prop) && chrome < 84 && s.gap) { note('flex-gap', 'gap between items in a flex row', 84, s.gap, { ...place, line: d.line, text: `${place.text} { ${d.prop}: ${d.value} }` }, { sample: s.sample }); return; }
+      if (/^(gap|grid-gap|row-gap|column-gap)$/.test(d.prop)) {
+        const spot = { ...place, line: d.line, text: `${place.text} { ${d.prop}: ${d.value} }` };
+        if (chrome < 84 && s.gap && !/^0\D*$/.test(d.value)) note('flex-gap', 'gap between items in a flex row', 84, s.gap, spot, { sample: s.sample });
+        else if (s.grid && answersFor[k] === false && !r.declarations.some((o, j) => /^grid-/.test(o.prop) && /gap$/.test(o.prop) && answersFor[j])) note('grid-gap', 'gap between items in a grid', 66, s.grid, spot, { sample: s.sample });
+        return;
+      }
       if (answersFor[k] !== false || VENDOR.test(d.prop) || VENDOR.test(d.value)) return;
       const n = declarationSince(d.prop, d.filled);
       if (!n || n <= chrome) return; // a typing mistake, or something no browser knows: not about age
@@ -139,7 +151,7 @@ export async function checkStyles(cdp, sheets, chrome) {
       if (other && !d.usesVar) return; // the older value next to it is used, as the author planned
       if (!s.count) return;
       const fn = functionsIn(d.filled).find((f) => since.cssFunction(f) === n);
-      note('declaration', since.property(d.prop) === n ? d.prop : fn ? `${fn}()` : `${d.prop}: ${d.value}`, n, s.count, { ...place, line: d.line, text: `${place.text} { ${d.prop}: ${d.value} }`.slice(0, 160) }, { beatsFallback: d.usesVar && other });
+      note('declaration', since.property(d.prop) === n ? d.prop : fn ? `${fn}()` : `${d.prop}: ${d.value}`, n, s.count, { ...place, line: d.line, text: `${place.text} { ${d.prop}: ${d.value} }`.slice(0, 160) }, { beatsFallback: d.usesVar && other, touch: TOUCH.test(d.prop) });
     });
   });
   for (const r of rules.filter((x) => x.nested && chrome < 112)) note('nesting', 'rules written inside other rules', 112, 0, { url: r.url, line: r.line, text: r.selector.replace(/\s+/g, ' ').slice(0, 100) });

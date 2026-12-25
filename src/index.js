@@ -14,6 +14,8 @@ export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import
 
 const short = (url, base) => { try { const u = new URL(url), b = new URL(base); return u.origin === b.origin ? u.pathname + u.search : u.host + u.pathname; } catch { return url || 'a script made by the page'; } };
 const list = (items, most = 4) => items.slice(0, most).join(', ') + (items.length > most ? ` and ${items.length - most} more` : '');
+// Losing these changes how something moves or which font shape is used, not whether you can use the page.
+const DECORATION = new Set(['@starting-style', '@view-transition', '@font-feature-values', '@font-palette-values', '@counter-style']);
 const buildHint = (chrome) => `Set the target of your build tool to chrome${chrome} (for example Vite "build.target", esbuild "--target", Babel "targets") and check that it also translates the packages in node_modules.`;
 
 /* Runs inside the old browser, so it is written in old JavaScript. */
@@ -141,7 +143,7 @@ export async function check(target, { screen = 63, path, sandbox = true, width =
       const base = { where: `${short(w.url, main)}:${w.line}`, evidence: w.text, uses: s.uses };
       if (s.kind === 'at-rule') {
         const share = styles.rules ? (s.lost * s.uses) / styles.rules : 0;
-        add('style-block-ignored', s.name === '@layer' && s.lost > 5 ? 'likely-wrong' : 'please-check', `Everything inside ${s.name} is ignored`, `${s.name} came with Chrome ${s.since}. The first of ${s.uses} such ${s.uses === 1 ? 'block' : 'blocks'} holds ${s.lost} ${s.lost === 1 ? 'rule' : 'rules'}${share > 0.5 ? ', which is most of the styles' : ''}.`, { ...base, howToFix: s.name === '@layer' ? 'Unpack the layers in your build, for example with @csstools/postcss-cascade-layers.' : 'Give a simple version outside the block first.' });
+        add('style-block-ignored', s.name === '@layer' && s.lost > 5 ? 'likely-wrong' : DECORATION.has(s.name) ? 'note' : 'please-check', `Everything inside ${s.name} is ignored`, `${s.name} came with Chrome ${s.since}. The first of ${s.uses} such ${s.uses === 1 ? 'block' : 'blocks'} holds ${s.lost} ${s.lost === 1 ? 'rule' : 'rules'}${share > 0.5 ? ', which is most of the styles' : ''}.`, { ...base, howToFix: s.name === '@layer' ? 'Unpack the layers in your build, for example with @csstools/postcss-cascade-layers.' : 'Give a simple version outside the block first.' });
       } else if (s.kind === 'nesting') add('style-block-ignored', 'please-check', 'Rules inside other rules are ignored', `Nesting came with Chrome 112; ${s.uses} ${s.uses === 1 ? 'rule is' : 'rules are'} lost.`, { ...base, howToFix: 'Unpack nesting in your build, for example with postcss-nesting.' });
       else if (s.kind === 'selector') add('style-rule-ignored', 'please-check', `Rules with ${s.name} are dropped whole`, `${s.name} came with Chrome ${s.since}. One unknown part drops the complete rule, also for the other selectors in it.`, { ...base, howToFix: `Put the ${s.name} part in a rule of its own.` });
       else if (s.kind === 'media') add('style-rule-ignored', 'please-check', 'A screen-size rule is not understood', `The form with < and > came with Chrome 104, so ${s.name} never applies.`, { ...base, howToFix: 'Write min-width or max-width.' });

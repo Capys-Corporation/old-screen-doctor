@@ -6,6 +6,7 @@ export const clean = (s) => String(s).replace(/[\u0000-\u0008\u000b-\u001f\u007f
 
 export function headline(r) {
   const { likelyWrong: w, pleaseCheck: c } = r.summary;
+  if (r.complete === false) return 'The page did not load completely, so there is no verdict.';
   if (!r.drawn) return r.proof?.drew ? 'The screen stays blank, and the cause is proved.' : 'The screen stays blank.';
   if (w) return `The page draws, but ${w} ${w === 1 ? 'thing is' : 'things are'} likely wrong.`;
   if (c) return `The page draws. ${c} ${c === 1 ? 'thing' : 'things'} to look at.`;

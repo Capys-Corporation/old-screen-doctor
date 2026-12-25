@@ -2,7 +2,7 @@
 
 **Your website works on your computer. On the TV in the lounge the screen stays black, and there is no way to see why.**
 
-old-screen-doctor opens your page in the real browser engine of an old TV and tells you which file and line it could not read. Then it translates your files, looks again, and tells you if that fixed it. The first cause it names is one it has proved, not a guess from a table.
+old-screen-doctor opens your page in the same Chromium version that an old TV was sold with, and tells you which file and line it could not read. Then it translates your files and looks again. When the translated page draws, it says the cause is proved. When it does not, it says that too.
 
 ![The same page before and after: a black screen, then the page](docs/before-after.jpg)
 
@@ -22,7 +22,7 @@ LIKELY WRONG  /app.js cannot be read, so none of it runs
   fix Set the target of your build tool to chrome63 [...]
 ```
 
-It is free, needs no account, uses no AI service and sends your page nowhere.
+It is free, needs no account, uses no AI service, and sends us nothing.
 
 ## What it finds
 
@@ -45,7 +45,7 @@ npx github:Capys-Corporation/old-screen-doctor check ./dist
 npx github:Capys-Corporation/old-screen-doctor check https://your-site.example --screen "LG 2021" --report report
 ```
 
-`--report` writes a page with the pictures and every finding. `--help` shows the rest. The exit code is 0 when nothing is likely wrong, 1 when something is, and 2 when it could not check.
+`--report` writes a page with the pictures and every finding. `--help` shows the rest. The exit code is 0 when nothing is likely wrong, 1 when something is, and 2 when it could not check, for example because part of the page did not arrive.
 
 ### In a GitHub workflow
 
@@ -62,7 +62,7 @@ jobs:
           screen: Samsung 2019
 ```
 
-The answer appears on the page of the run, and the report with pictures is kept for 14 days.
+The answer appears on the page of the run, and the report with pictures is kept for 14 days. GitHub stores that report, and in a public project other people can open it. Set `report-name: ''` to keep none.
 
 ### With an AI assistant
 
@@ -82,7 +82,7 @@ It has three tools: `check_page`, `check_script` (instant, no browser needed) an
 
 A TV keeps the browser engine it was sold with, so a 2019 TV still has a browser from 2017.
 
-| Engine | The same as in |
+| Engine | Version the maker lists for |
 |---|---|
 | Chromium 63 | Samsung 2019 |
 | Chromium 69 | Samsung 2020 |
@@ -92,18 +92,20 @@ A TV keeps the browser engine it was sold with, so a 2019 TV still has a browser
 
 For the years between, it uses the next older engine and says so. The years come from [Samsung](https://developer.samsung.com/smarttv/develop/specifications/web-engine-specifications.html) and [LG](https://webostv.developer.lge.com/develop/specifications/web-api-and-web-engine).
 
+Samsung, LG, Google, Chrome, Chromium and Ubuntu are names of their owners. We use them only to say which browser version a TV has and where files come from. This project is not connected to, approved by or sponsored by any of them.
+
 ## What it does not do
 
 - It is the same **engine**, not the TV. The maker's own changes, small memory, video formats and TV-only functions are not there. A pass means that nothing was found, not that the TV was tested.
 - It opens one page. It does not click, sign in, or walk around with the remote control.
 - It only reads. Requests that would send something (POST and the like) are stopped and listed.
-- "Proved" means: with the files translated, the same page drew in the same browser.
+- "Proved" means: with the files translated, the same page drew in the same browser. So the age of the browser was the cause. It does not prove that every line in the list had a part in it.
 
 ## Safety
 
-An old browser has known security holes, so **only open pages you own or trust**. We made it as safe as we could:
+An old browser has known security holes, so **only open pages that you own, or that the owner lets you test, and that you trust**. We made it as safe as we could:
 
-- The old browser has no way to reach the internet. A separate part of this tool fetches the files and hands them over.
+- The old browser cannot reach the network by itself. A separate part of this tool fetches the files and hands them over. Our tests try direct connections, early lookups, video calls, frames and new windows.
 - A public page cannot reach addresses on your own network through it.
 - The browser runs in its own safety box (sandbox). Newer Ubuntu versions do not allow that for downloaded browsers; you can then add `--no-sandbox`, for your own pages only. The GitHub Action does this too, because that machine is thrown away afterwards.
 - Every downloaded browser must match the fingerprint in [`src/engines.js`](src/engines.js).

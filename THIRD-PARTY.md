@@ -117,4 +117,4 @@ The old Chromium builds are **not** part of this project and are not passed on b
 
 For Chromium 63 one library that Linux no longer ships, GConf (LGPL-2.0-or-later), is downloaded from Ubuntu's archive in the same way.
 
-Chrome, Chromium, Samsung, LG and the names of other products belong to their owners. This project is not connected to or approved by any of them.
+Samsung, LG, Google, Chrome, Chromium and Ubuntu are names of their owners. We use them only to say which browser version a TV has and where files come from. This project is not connected to, approved by or sponsored by any of them.

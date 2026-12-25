@@ -1,6 +1,9 @@
 // These tests open small broken sites in the real old engine. They need Linux and download the engine once.
 import assert from 'node:assert/strict';
+import { createSocket } from 'node:dgram';
 import { createServer } from 'node:http';
+import { createServer as createTcp } from 'node:net';
+import { networkInterfaces } from 'node:os';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { check } from '../../src/index.js';
@@ -120,6 +123,44 @@ test('follows a redirect, and an upgrade rule does not break a local server', as
   assert.equal(result.drawn, true);
   assert.deepEqual(result.findings, []);
   assert.ok(asked.includes('/a.js'));
+});
+
+test('a page without its style file gets no verdict', async (t) => {
+  const s = createServer((q, r) => (q.url === '/' ? r.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><link rel="stylesheet" href="/s.css"><h1>Good morning</h1>') : q.socket.destroy()));
+  await new Promise((ok) => s.listen(0, '127.0.0.1', ok)); t.after(() => { s.closeAllConnections(); s.close(); });
+  const { result } = await check(`http://127.0.0.1:${s.address().port}/`, { screen, sandbox });
+  assert.equal(result.complete, false);
+  assert.ok(result.findings.some((f) => f.id === 'page-incomplete'));
+});
+
+test('the old browser cannot get out by itself: no direct sockets, no video-call packets, no early lookups', async (t) => {
+  let packets = 0, sockets = 0;
+  const udp = createSocket('udp4'); udp.on('message', () => { packets += 1; });
+  await new Promise((ok) => udp.bind(0, '127.0.0.1', ok));
+  const tcp = createTcp((c) => { sockets += 1; c.destroy(); });
+  await new Promise((ok) => tcp.listen(0, '127.0.0.1', ok));
+  const own = Object.values(networkInterfaces()).flat().find((i) => i.family === 'IPv4' && !i.internal)?.address ?? '127.0.0.1';
+  const udp2 = createSocket('udp4'); udp2.on('message', () => { packets += 1; });
+  await new Promise((ok) => udp2.bind(0, '0.0.0.0', ok));
+  const [u, u2, p] = [udp.address().port, udp2.address().port, tcp.address().port];
+  const html = `<!doctype html><title>x</title><link rel="preconnect" href="http://127.0.0.1:${p}"><h1 style="font-size:90px">Good morning</h1><p id="o">no</p><script>
+    try { new WebSocket('ws://127.0.0.1:${p}/'); } catch (e) {}
+    try { new WebSocket('ws://localhost:${p}/'); } catch (e) {}
+    function call(w) {
+      try { var P = w.RTCPeerConnection || w.webkitRTCPeerConnection; var r = new P({ iceServers: [{ urls: 'stun:127.0.0.1:${u}' }, { urls: 'stun:${own}:${u2}' }, { urls: 'turn:${own}:${p}?transport=tcp', username: 'a', credential: 'b' }] }); r.createDataChannel('x'); r.createOffer().then(function (o) { return r.setLocalDescription(o); }); } catch (e) {}
+    }
+    call(window);
+    var f = document.createElement('iframe'); document.body.appendChild(f); call(f.contentWindow);
+    var g = document.createElement('iframe'); g.srcdoc = '<script>parent.call(window)<\\/script>'; document.body.appendChild(g);
+    try { var n = window.open('about:blank'); if (n) call(n); } catch (e) {}
+    var l = document.createElement('a'); l.href = '/window'; l.target = '_blank'; document.body.appendChild(l); l.click();
+    var b = new Blob(['try { new WebSocket("ws://127.0.0.1:${p}/") } catch (e) {}']); try { new Worker(URL.createObjectURL(b)); } catch (e) {}
+  </script>`;
+  const site = createServer((q, r) => r.writeHead(q.url === '/' ? 200 : 404, { 'content-type': 'text/html' }).end(html));
+  await new Promise((ok) => site.listen(0, '127.0.0.1', ok));
+  t.after(() => { udp.close(); udp2.close(); tcp.close(); site.closeAllConnections(); site.close(); });
+  await check(`http://127.0.0.1:${site.address().port}/`, { screen, sandbox, prove: false });
+  assert.deepEqual({ packets, sockets }, { packets: 0, sockets: 0 });
 });
 
 test('a page that cannot be fetched is an error, not a finding', async () => {

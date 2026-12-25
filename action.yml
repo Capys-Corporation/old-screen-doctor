@@ -1,5 +1,5 @@
 name: Old screen doctor
-description: Opens your website in the browser engine of an old TV and says why it is blank or broken.
+description: Opens your website in the Chromium version of an old TV and says why it is blank or broken.
 author: Capys Corporation
 branding: { icon: monitor, color: green }
 inputs:

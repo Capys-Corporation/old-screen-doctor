@@ -7,7 +7,7 @@ import { toMarkdown, toText } from './print.js';
 import { toHtml } from './report.js';
 
 const HELP = `old-screen-doctor ${VERSION}
-Opens your website in the real browser of an old TV and tells you why it is blank or broken.
+Opens your website in the Chromium version of an old TV and tells you why it is blank or broken.
 
   old-screen-doctor check <address or folder> [options]
   old-screen-doctor screens          the TV years you can choose
@@ -25,7 +25,7 @@ Options
   --user-agent <text>         say you are another browser
 
 Exit code: 0 nothing likely wrong, 1 something likely wrong, 2 could not check.
-Only check pages you trust. An old browser has known security holes.`;
+Only check pages you own or may test. An old browser has known security holes.`;
 
 async function main() {
   const { values: o, positionals } = parseArgs({ allowPositionals: true, options: {
@@ -59,7 +59,8 @@ async function main() {
   console.log(o.json ? JSON.stringify(result, null, 2) : toText(result, { colour: process.stdout.isTTY && !process.env.NO_COLOR }));
   if (o.report) process.stderr.write(`Report: ${join(o.report, 'report.html')}\n`);
   const { likelyWrong: w, pleaseCheck: c } = result.summary;
-  if (o['fail-on'] !== 'never' && (w || (o['fail-on'] === 'please-check' && c))) process.exitCode = 1;
+  if (!result.complete) process.exitCode = 2;
+  else if (o['fail-on'] !== 'never' && (w || (o['fail-on'] === 'please-check' && c))) process.exitCode = 1;
 }
 
 main().catch((e) => { process.stderr.write(`Could not check: ${e.message}\n`); process.exitCode = 2; });

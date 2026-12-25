@@ -1,7 +1,7 @@
 {
   "name": "old-screen-doctor",
   "version": "0.1.0",
-  "description": "Opens your website in the real browser of an old TV and tells you why it is blank or broken.",
+  "description": "Opens your website in the Chromium version of an old TV and tells you why it is blank or broken.",
   "type": "module",
   "bin": {
     "old-screen-doctor": "src/cli.js"

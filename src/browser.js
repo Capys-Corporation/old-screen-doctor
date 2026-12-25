@@ -15,6 +15,9 @@ export async function startBrowser({ path, libraries = '', sandbox = true }) {
     '--headless', '--disable-gpu', '--remote-debugging-port=0', '--remote-allow-origins=*', `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-extensions',
     '--mute-audio', '--hide-scrollbars', '--disable-dev-shm-usage',
+    '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--webrtc-ip-handling-policy=disable_non_proxied_udp', '--block-new-web-contents',
+    // Frames of other sites stay in the same process, so that what we block is blocked there too.
+    '--disable-site-isolation-trials', '--disable-features=IsolateOrigins,site-per-process',
     // No way out: every name fails. Files only arrive through fetcher.js.
     '--host-resolver-rules=MAP * ~NOTFOUND', '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=<-loopback>',
     ...(sandbox ? [] : ['--no-sandbox']),
@@ -44,6 +47,18 @@ export async function startBrowser({ path, libraries = '', sandbox = true }) {
   } catch (e) { await close(); throw e; }
 }
 
+/* Runs in every page and frame before anything else. Video calls send network packets straight past a proxy (our tests
+   caught that in Chromium 63, where the switch against it does nothing), and a new window would be outside our control. */
+const LOCK = `(function () {
+  function none() { throw new DOMException('Video calls are switched off in this check', 'NotSupportedError'); }
+  ['RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection', 'RTCDataChannel', 'WebTransport', 'RTCIceGatherer'].forEach(function (n) {
+    if (n in window) Object.defineProperty(window, n, { value: none, writable: false, configurable: false });
+  });
+  Object.defineProperty(window, 'open', { value: function () { return null; }, writable: false, configurable: false });
+  function here(e) { for (var a = e.target; a; a = a.parentNode) if (a.target && a.target !== '_self') { if (a.tagName === 'A' || a.tagName === 'AREA' || a.tagName === 'FORM') { e.preventDefault(); return; } } }
+  window.addEventListener('click', here, true); window.addEventListener('submit', here, true);
+})();`;
+
 const DROP = /^(content-encoding|content-length|transfer-encoding|connection|keep-alive|alt-svc|strict-transport-security)$/i;
 
 /** Response headers as pairs, without the ones that no longer fit once we have unpacked the file. */
@@ -65,7 +80,8 @@ function headerPairs(raw, { secure, translated }) {
 async function fetchFile(link, options, isPage) {
   let at = link;
   for (let hop = 0; hop < 10; hop++) {
-    const got = await fetchOnce(at, options);
+    // One second chance: on a poor line a single file is easily lost, and the answer would be wrong without it.
+    const got = await fetchOnce(at, options).catch(() => fetchOnce(at, options));
     if (![301, 302, 303, 307, 308].includes(got.status) || !got.headers.location) return got;
     at = new URL(got.headers.location, at).href;
     if (!/^https?:/.test(at)) throw new Error('Redirect to something that is not a web address');
@@ -157,19 +173,23 @@ export async function openPage(browser, url, { width = 1920, height = 1080, user
         seen.files.set(link, { kind: what, text: body.toString('utf8'), document: kind === 'Document' });
         if (translate) body = translate({ url: link, kind: what, body });
       }
-      if (got.status >= 400) seen.failed.push({ url: link, status: got.status });
+      if (got.status >= 400) seen.failed.push({ url: link, kind, status: got.status });
       await answer.fulfil(got.status, headerPairs(got.rawHeaders, { secure: url.startsWith('https:'), translated: Boolean(translate) }), body);
     } catch (e) {
-      if (!over) seen.failed.push({ url: link, error: e.message });
+      if (!over) seen.failed.push({ url: link, kind, error: e.message });
       await answer.fail('Failed').catch(() => {});
     } finally { pending -= 1; lastChange = Date.now(); }
   });
 
   if (userAgent) await cdp.send('Network.setUserAgentOverride', { userAgent });
   await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-  if (before) {
-    try { await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: before }); } catch { await cdp.send('Page.addScriptToEvaluateOnLoad', { scriptSource: before }); }
+  for (const source of [LOCK, before].filter(Boolean)) {
+    try { await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source }); } catch { await cdp.send('Page.addScriptToEvaluateOnLoad', { scriptSource: source }); }
   }
+  // Whatever still manages to open a window of its own is closed at once.
+  const known = new Set((await (await fetch(`http://127.0.0.1:${browser.port}/json`)).json()).map((x) => x.id));
+  cdp.on('Target.targetCreated', ({ targetInfo: t }) => { if (t.type === 'page' && !known.has(t.targetId)) cdp.send('Target.closeTarget', { targetId: t.targetId }).catch(() => {}); });
+  await cdp.send('Target.setDiscoverTargets', { discover: true }).catch(() => {});
 
   const started = Date.now();
   cdp.send('Page.navigate', { url }, patience).catch((e) => { seen.navigation = e.message; });

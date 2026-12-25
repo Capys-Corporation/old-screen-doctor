@@ -31,6 +31,18 @@ const guardedLookup = (host, options, done) => dns.lookup(host, { ...options, al
   return options.all ? done(null, all) : done(null, all[0].address, all[0].family);
 });
 
+// Connections are kept and shared, because a new one for every file is slow on a poor line. A proxy from HTTPS_PROXY is used when there is one.
+const proxied = Boolean(process.env.HTTPS_PROXY ?? process.env.https_proxy ?? process.env.HTTP_PROXY ?? process.env.http_proxy);
+const agent = (m, more) => new m.Agent({ keepAlive: true, maxSockets: 6, autoSelectFamilyAttemptTimeout: 5000, ...more });
+const OUTSIDE = { 'http:': agent(http, { lookup: guardedLookup, proxyEnv: process.env }), 'https:': agent(https, { lookup: guardedLookup, proxyEnv: process.env }) };
+const INSIDE = { 'http:': agent(http), 'https:': agent(https) };
+
+/** With a proxy it is the proxy that looks the name up, so the check on private addresses is done here first. */
+async function refusePrivateName(host) {
+  const all = await dns.promises.lookup(host, { all: true }).catch(() => []);
+  if (all.some((a) => isPrivateAddress(a.address))) throw new Error('A public page asked for an address on a private network; refused');
+}
+
 const OPEN = { gzip: gunzipSync, 'x-gzip': gunzipSync, br: brotliDecompressSync, zstd: zstdDecompressSync, deflate: (b) => { try { return inflateSync(b); } catch { return inflateRawSync(b); } } };
 
 /** A line a person can use. Node reports a failed connection as a bundle of errors with an empty message. */
@@ -41,7 +53,12 @@ export function reason(e) {
 }
 
 /** One request, no redirects followed. `allowPrivate` is only true when the page under test is itself on a private address. */
-export function fetchOnce(url, { headers = {}, allowPrivate = false, timeout = 30000, method = 'GET' } = {}) {
+export async function fetchOnce(url, options = {}) {
+  if (proxied && !options.allowPrivate) await refusePrivateName(new URL(url).hostname);
+  return request(url, options);
+}
+
+function request(url, { headers = {}, allowPrivate = false, timeout = 30000, method = 'GET' }) {
   return new Promise((ok, no) => {
     const u = new URL(url);
     if (!/^https?:$/.test(u.protocol)) return no(new Error(`Not a web address: ${u.protocol}`));
@@ -49,9 +66,8 @@ export function fetchOnce(url, { headers = {}, allowPrivate = false, timeout = 3
     if (!allowPrivate && isIP(host) && isPrivateAddress(host)) return no(new Error('A public page asked for an address on a private network; refused'));
     const req = (u.protocol === 'https:' ? https : http).request(u, {
       method,
-      autoSelectFamilyAttemptTimeout: 5000, // Node's own 0.25 s is too short for a slow line
+      agent: (allowPrivate ? INSIDE : OUTSIDE)[u.protocol],
       headers: { ...headers, 'accept-encoding': 'gzip, br', host: u.host },
-      ...(allowPrivate ? {} : { lookup: guardedLookup }),
     }, (res) => {
       const parts = [];
       let size = 0;

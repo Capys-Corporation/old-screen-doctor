@@ -17,8 +17,14 @@ process.once('exit', () => running.forEach(stop));
 
 /** Ways to start a program in a box of its own without any network. Linux allows it, unless a rule of the system says no. */
 const BOXES = [['unshare', '--user', '--map-current-user', '--net', '--'], ['bwrap', '--die-with-parent', '--unshare-net', '--dev-bind', '/', '/', '--']];
-let box;
-const findBox = () => (box === undefined ? (box = BOXES.find(([c, ...a]) => spawnSync(c, [...a, 'true'], { stdio: 'ignore', timeout: 5000 }).status === 0) ?? null) : box);
+/** Linux ends the browser for us when we are killed in a way that leaves no time to do it ourselves. */
+const LEASH = ['setpriv', '--pdeathsig', 'KILL', '--'];
+const works = ([c, ...a]) => spawnSync(c, [...a, 'true'], { stdio: 'ignore', timeout: 5000 }).status === 0;
+let ways;
+function findWays() {
+  if (!ways) { const box = BOXES.find(works) ?? []; ways = { noNetwork: box.length > 0, before: works([...box, ...LEASH]) ? [...box, ...LEASH] : box }; }
+  return ways;
+}
 
 const NO_BOX = `This computer does not let the old browser use its safety box. If the page is your own, run again with --no-sandbox. To allow the box, see "Safety" in the README.`;
 
@@ -34,11 +40,11 @@ async function makeLine(chrome) {
 }
 
 export async function startBrowser({ path, libraries = '', sandbox = true, chrome = 63 }) {
-  const noNetwork = findBox();
+  const { noNetwork, before: lead } = findWays();
   if (sandbox && !noNetwork) throw new Error(NO_BOX);
   const line = await makeLine(chrome);
   const profile = mkdtempSync(join(tmpdir(), 'old-screen-doctor-'));
-  const [command, ...before] = [...(noNetwork ?? []), path];
+  const [command, ...before] = [...lead, path];
   const p = spawn(command, [...before,
     '--headless', '--disable-gpu', line.flag, `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-extensions',
@@ -73,7 +79,7 @@ export async function startBrowser({ path, libraries = '', sandbox = true, chrom
     const t = setTimeout(() => no(new Error('The old browser did not start within 20 s')), 20000);
     Promise.race([f(), ended]).then(ok, no).finally(() => clearTimeout(t));
   });
-  const started = { close, noNetwork: Boolean(noNetwork) };
+  const started = { close, noNetwork };
   try {
     if (line.port) {
       const at = `http://127.0.0.1:${line.port}/json`;

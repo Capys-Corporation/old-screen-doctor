@@ -248,7 +248,7 @@ test('a frame of another site cannot read a private address through a redirect',
   assert.ok(got.includes('/loot?router%20page'));
 });
 
-test('a run that is stopped leaves no browser and no files behind', async (t) => {
+for (const signal of ['SIGTERM', 'SIGKILL']) test(`a run that is stopped with ${signal} leaves no browser behind`, async (t) => {
   const s = createServer((q, r) => (q.url === '/' ? r.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><h1>x</h1><script src="/never.js"></script>') : undefined));
   await new Promise((ok) => s.listen(0, '127.0.0.1', ok)); t.after(() => { s.closeAllConnections(); s.close(); });
   const here = mkdtempSync(join(tmpdir(), 'osd-stop-'));
@@ -257,11 +257,12 @@ test('a run that is stopped leaves no browser and no files behind', async (t) =>
   const mine = () => spawnSync('pgrep', ['-f', `user-data-dir=${here}`]).stdout.toString().trim();
   await new Promise((ok) => s.once('request', ok));
   assert.notEqual(mine(), '');
-  p.kill('SIGTERM');
+  p.kill(signal);
   await new Promise((ok) => p.once('exit', ok));
   await new Promise((ok) => setTimeout(ok, 300));
   assert.equal(mine(), '');
-  assert.deepEqual(readdirSync(here).filter((f) => f.startsWith('old-screen-doctor')), []);
+  // After SIGKILL nothing of ours can run any more, so the temporary folder stays until the system clears it.
+  if (signal === 'SIGTERM') assert.deepEqual(readdirSync(here).filter((f) => f.startsWith('old-screen-doctor')), []);
 });
 
 test('two checks at once work', async () => {

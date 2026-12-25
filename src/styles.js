@@ -67,10 +67,11 @@ function askEngine(q) {
     try { if (c[0] === 'supports') ok = CSS.supports(c[1]); else { var m = window.matchMedia(c[1]); ok = m.matches; if (m.media === 'not all' && c[1] !== 'not all') ok = 'unknown'; } } catch (e) { ok = true; }
     out.conditions.push(ok);
   });
-  q.selectors.forEach(function (s) {
+  q.selectors.forEach(function (both) {
+    var s = both[0];
     var r = { ok: true, count: 0, gap: 0, grid: 0, sample: '' };
     // Parts such as ::before cannot be looked up, but the element they belong to can.
-    var plain = s.replace(/::?(before|after|first-line|first-letter|placeholder|selection|marker|backdrop)\b/g, '').replace(/::-webkit-[\w-]+(\([^)]*\))?/g, '').replace(/:(hover|focus|active|visited|focus-within)\b/g, '');
+    var plain = both[1].replace(/::?(before|after|first-line|first-letter|placeholder|selection|marker|backdrop)\b/g, '').replace(/::-webkit-[\w-]+(\([^)]*\))?/g, '').replace(/:(hover|focus|active|visited|focus-within)\b/g, '');
     try { document.querySelector(s); } catch (e) { r.ok = false; }
     try {
       var all = document.querySelectorAll(plain);
@@ -110,10 +111,10 @@ const part = (s) => [...(s.match(PSEUDO) ?? []).slice(-1).map((x) => x.replace(/
 
 const OLDER_WAY = {
   inset: ['top', 'left', 'right', 'bottom'], 'margin-inline': ['margin-left', 'margin-right'], 'margin-block': ['margin-top', 'margin-bottom'], 'padding-inline': ['padding-left', 'padding-right'], 'padding-block': ['padding-top', 'padding-bottom'],
-  'inset-inline': ['left', 'right'], 'inset-block': ['top', 'bottom'], 'inline-size': ['width'], 'block-size': ['height'], 'aspect-ratio': ['height', 'min-height', 'padding-top', 'padding-bottom'], translate: ['transform'], scale: ['transform'], rotate: ['transform'],
+  'inset-inline': ['left', 'right'], 'inset-block': ['top', 'bottom'], 'inline-size': ['width'], 'block-size': ['height'], 'aspect-ratio': ['height', 'min-height', 'padding-top', 'padding-bottom'], translate: ['transform'], gap: ['grid-gap', 'grid-row-gap', 'grid-column-gap'], 'row-gap': ['grid-row-gap', 'grid-gap'], 'column-gap': ['grid-column-gap', 'grid-gap'], scale: ['transform'], rotate: ['transform'],
 };
 /** The same property, its short form, and the older way to write it. */
-const olderWays = (prop) => new Set([prop, prop.split('-')[0], ...(OLDER_WAY[prop] ?? OLDER_WAY[prop.replace(/-(start|end)$/, '')] ?? []), ...(prop === 'background' ? ['background-color', 'background-image'] : [])]);
+const olderWays = (prop) => new Set([prop, `-webkit-${prop}`, prop.split('-')[0], ...(/-(inline|block)/.test(prop) ? ['', '-left', '-right', '-top', '-bottom'].map((side) => prop.replace(/-(inline|block)(-(start|end))?/, side)) : []), ...(OLDER_WAY[prop] ?? OLDER_WAY[prop.replace(/-(start|end)$/, '')] ?? []), ...(prop === 'background' ? ['background-color', 'background-image'] : [])]);
 
 const uniq = (list, key) => { const map = new Map(); return [list.map((x) => { const k = key(x); if (!map.has(k)) map.set(k, [map.size, x]); return map.get(k)[0]; }), () => [...map.values()].map(([, x]) => x)]; };
 const functionsIn = (value) => [...value.matchAll(/([a-z][a-z-]*)\(/gi)].map((m) => m[1].toLowerCase());
@@ -130,8 +131,12 @@ const newParts = (s) => [
   ...(/:not\([^()]*[,\s>+~][^()]*\)/i.test(s) ? [[':not() with a list', 88]] : []),
 ];
 
+/** The same selector without the parts this engine cannot know, to see whether it is about anything on the page. */
+const withoutNew = (s, chrome) => s.replace(/::?([a-z-]+)(\((?:[^()]|\([^()]*\))*\))?/gi, (all, name) => (since.selector(name.toLowerCase()) > chrome || (name.toLowerCase() === 'not' && chrome < 88 && /[,\s>+~]/.test(all)) ? '' : all))
+  .split(',').map((x) => x.trim() || '*').join(',');
+
 // Without these the page looks a little plainer, but everything is where it should be.
-const TOUCH = /^(text-(wrap|underline|decoration|box|spacing|autospace)|scroll-|scrollbar-|overscroll-|backdrop-filter|accent-color|color-scheme|font-(optical|variation|synthesis|palette|variant|size-adjust|kerning|display)|content-visibility|contain|will-change|view-|transition-|animation-|interpolate-|hyphen|hanging-|outline-offset|touch-action|user-select|print-color|forced-color|math-|image-|line-break|word-|caret-|field-sizing|interactivity|corner-|mask-|d$)/;
+const TOUCH = /^(text-(wrap|underline|decoration|box|spacing|autospace)|scroll-|scrollbar-|overscroll-|backdrop-filter|accent-color|color-scheme|font-(optical|variation|synthesis|palette|variant|size-adjust|kerning|display)|content-visibility|contain|will-change|view-|transition-|animation-|interpolate-|hyphen|hanging-|outline-offset|touch-action|user-select|print-color|forced-color|math-|image-|line-break|word-|caret-|field-sizing|interactivity|corner-|mask-|box-decoration|transform-box|paint-order|rendering-intent|d$)/;
 
 /** @returns list of { kind, name, since, count (elements touched), uses, where, sample } */
 export async function checkStyles(cdp, sheets, chrome) {
@@ -142,7 +147,7 @@ export async function checkStyles(cdp, sheets, chrome) {
   const [selectorIds, selectorList] = uniq(live, (r) => r.selector);
   const pairs = live.flatMap((r) => r.declarations.filter((d) => d.filled !== null).map((d) => [d.prop, d.filled]));
   const [pairIds, pairList] = uniq(pairs, (p) => p.join('|'));
-  const said = await cdp.run(askEngine, { pairs: pairList(), selectors: selectorList().map((r) => r.selector), conditions: conditionList() });
+  const said = await cdp.run(askEngine, { pairs: pairList(), selectors: selectorList().map((r) => [r.selector, withoutNew(r.selector, chrome)]), conditions: conditionList() });
 
   const found = new Map();
   const note = (kind, name, n, count, place, extra = {}) => {
@@ -164,7 +169,7 @@ export async function checkStyles(cdp, sheets, chrome) {
     if (!s.ok) {
       if (VENDOR.test(r.selector)) return;
       const top = newParts(r.selector).filter(([, n]) => n > chrome).sort((a, b) => b[1] - a[1])[0];
-      if (top) note('selector', top[0], top[1], s.count, place, { rules: 1 });
+      if (top && !/view-transition/.test(top[0]) && s.count) note('selector', top[0], top[1], s.count, place, { rules: 1 });
       return;
     }
     r.declarations.forEach((d, k) => { if (answersFor[k] !== false) works.push([d.prop, r.selector]); });
@@ -172,7 +177,7 @@ export async function checkStyles(cdp, sheets, chrome) {
       if (/^(gap|grid-gap|row-gap|column-gap)$/.test(d.prop)) {
         const spot = { ...place, line: d.line, text: `${place.text} { ${d.prop}: ${d.value} }` };
         if (chrome < 84 && s.gap && !/^0\D*$/.test(d.value)) note('flex-gap', 'gap between items in a flex row', 84, s.gap, spot, { sample: s.sample });
-        else if (s.grid && answersFor[k] === false && !r.declarations.some((o, j) => /^grid-/.test(o.prop) && /gap$/.test(o.prop) && answersFor[j])) note('grid-gap', 'gap between items in a grid', 66, s.grid, spot, { sample: s.sample });
+        else if (s.grid && answersFor[k] === false) doubts.push({ prop: d.prop, selector: r.selector, trap: false, tell: (count) => note('grid-gap', 'gap between items in a grid', 66, Math.min(count, s.grid), spot, { sample: s.sample }) });
         return;
       }
       if (answersFor[k] !== false || VENDOR.test(d.prop) || VENDOR.test(d.value)) return;

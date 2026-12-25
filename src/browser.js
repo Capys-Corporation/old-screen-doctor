@@ -129,6 +129,7 @@ export async function openPage(browser, url, { width = 1920, height = 1080, user
   const cdp = await Cdp.connect(target.webSocketDebuggerUrl);
   const seen = { url, files: new Map(), errors: [], unreadable: [], blocked: [], failed: [] };
   const scripts = new Map(), onTheWay = new Set();
+  let mainAddress = new URL(url).href.split('#')[0];
   let pending = 0, lastChange = Date.now(), loaded = false, over = false;
 
   await Promise.all(['Page', 'Network', 'Runtime', 'Debugger'].map((d) => cdp.send(`${d}.enable`)));
@@ -163,6 +164,7 @@ export async function openPage(browser, url, { width = 1920, height = 1080, user
       }
       const got = await cache.get(key);
       if (got.goTo) {
+        if (link === mainAddress) mainAddress = got.goTo.split('#')[0];
         // The oldest engines cannot take a redirect from us, so the page is sent on in a way that all of them know.
         const page = `<!doctype html><meta http-equiv="refresh" content="0;url=${got.goTo.replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`)}">`;
         await answer.fulfil(200, [['Content-Type', 'text/html'], ...headerPairs(got.rawHeaders, { secure: true }).filter(([n]) => /^set-cookie$/i.test(n))], Buffer.from(page));
@@ -172,7 +174,7 @@ export async function openPage(browser, url, { width = 1920, height = 1080, user
       let body = got.body;
       const what = /javascript|ecmascript/.test(mime) ? 'js' : mime === 'text/css' ? 'css' : mime === 'text/html' ? 'html' : 'other';
       if (what !== 'other' && got.status < 300) {
-        seen.files.set(link, { kind: what, text: body.toString('utf8'), document: kind === 'Document' });
+        seen.files.set(link, { kind: what, text: body.toString('utf8'), main: link === mainAddress });
         if (translate) body = translate({ url: link, kind: what, body });
       }
       if (got.status >= 400) seen.failed.push({ url: link, kind, status: got.status });

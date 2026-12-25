@@ -44,7 +44,7 @@ function readUnreadable(u, seen, chrome) {
   if (!code) return { url: u.url, found: [], readable: true };
   const r = unreadableSyntax(code, chrome);
   const shift = isPage ? u.startLine ?? 0 : 0;
-  return { url: u.url, inPage: isPage, readable: r.readable, error: r.error, found: r.found.map((f) => ({ ...f, code: snippet(code, f.line, f.column), line: f.line + shift })) };
+  return { url: u.url, inPage: isPage, foreign: isPage && !file.main, readable: r.readable, error: r.error, found: r.found.map((f) => ({ ...f, code: snippet(code, f.line, f.column), line: f.line + shift })) };
 }
 
 // A script that cannot be read also gives an error; that is one fault, not two.
@@ -105,6 +105,8 @@ export async function check(target, { screen = 63, path, sandbox = true, width =
         const t = makeTranslator({ chrome, ...options });
         const again = await open({ translate: t.translate, before });
         await again.close();
+        // Once the scripts can be read they get further, and may then miss something else. Say so now, not after the next build.
+        if (name === 'scripts') for (const e of again.seen.errors) { const m = missingBuiltIn(e.message, chrome); if (m && !missing.has(m.name)) missing.set(m.name, { ...m, ...e, count: 1, later: true }); }
         const now = { name, blank: isBlank(again.seen.detail), faults: faults(again.seen), detail: again.seen.detail, problems: t.problems, changed: t.changed.size };
         const drew = blank && !now.blank;
         const better = (drew && !proof?.drew) || ((drew || !blank) && now.faults < (proof?.faults ?? faults(seen)));
@@ -126,7 +128,8 @@ export async function check(target, { screen = 63, path, sandbox = true, width =
     const reasons = (rs) => { const all = new Map(); for (const r of rs) for (const f of r.found) if (!all.has(f.name)) all.set(f.name, f.since); return [...all].map(([n, s]) => `${n} (new in Chrome ${s})`); };
     const details = (r) => ({ file: short(r.url, main), found: r.found.map(({ name, since: s, line, column, count }) => ({ name, since: s, line, column: column + 1, count })) });
     // Many files with the same illness are one finding, not many.
-    const groups = refused.length > 3 ? [refused] : refused.map((r) => [r]);
+    const mine = refused.filter((r) => !r.foreign);
+    const groups = mine.length > 3 ? [mine] : mine.map((r) => [r]);
     for (const g of groups) {
       const r = g.find((x) => x.found.length) ?? g[0];
       const name = short(r.url, main);
@@ -136,9 +139,13 @@ export async function check(target, { screen = 63, path, sandbox = true, width =
         `${why.length ? `${g.length > 1 ? 'They use' : 'It uses'} ${list(why, 3)}.` : `The engine refused it${r.error ? `: ${r.error}` : ''}. We could not name the reason.`}${g.length > 1 ? ' The first one is shown here; the JSON report lists them all.' : ''}`,
         { where: worst ? `${name}:${worst.line}:${worst.column + 1}` : name, evidence: worst?.code ?? null, howToFix: hint, details: g.map(details) });
     }
+    for (const r of refused.filter((x) => x.foreign)) {
+      const host = new URL(r.url).host;
+      add('frame-script-refused', 'please-check', `A script in the frame from ${host} cannot be read`, `${r.found.length ? `It uses ${list(reasons([r]), 3)}. ` : ''}That part of the page belongs to ${host}, so only they can change it.`, { where: host, howToFix: `Check what your page looks like without it, or ask ${host} which browsers they support.` });
+    }
     for (const m of missing.values()) {
-      add('missing-built-in', 'likely-wrong', `${m.name} does not exist here`, `It came with Chrome ${m.since}. The script stops at this point${m.count > 1 ? `; it happened ${m.count} times` : ''}.`,
-        { where: `${short(m.url, main)}:${m.line}:${m.column + 1}`, evidence: m.message, howToFix: `Load a stand-in (polyfill) before your own scripts, or use an older way to do the same. Changing the build target does not add it.` });
+      add('missing-built-in', 'likely-wrong', `${m.name} does not exist here`, `${m.later ? 'You will meet this one after the scripts above are translated. ' : ''}It came with Chrome ${m.since}. The script stops at this point${m.count > 1 ? `; it happened ${m.count} times` : ''}.`,
+        { where: m.later ? short(m.url, main) : `${short(m.url, main)}:${m.line}:${m.column + 1}`, evidence: m.message, howToFix: `Load a stand-in (polyfill) before your own scripts, or use an older way to do the same. Changing the build target does not add it.` });
     }
     const fixedOthers = proof && proof.faults === 0 && otherErrors.length > 0;
     for (const e of otherErrors.slice(0, 5)) {

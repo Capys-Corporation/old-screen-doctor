@@ -27,7 +27,7 @@ test('leaves font and animation blocks out and survives a broken file', () => {
 /** A stand-in engine: understands what the test says it does. */
 const engine = (no, { selectors = {}, conditions = {}, covered = () => 2 } = {}) => ({ run: async (_, q) => (Array.isArray(q) ? q.map(covered) : {
   total: 10, pairs: q.pairs.map(([p, v]) => !no.some((n) => p === n || v.includes(n))), conditions: q.conditions.map((c) => conditions[c[1]] ?? true),
-  selectors: q.selectors.map((s) => ({ ok: true, count: 2, gap: 0, sample: '', ...selectors[s] })),
+  selectors: q.selectors.map(([s]) => ({ ok: true, count: 2, gap: 0, sample: '', ...selectors[s] })),
 }) });
 const run = async (css, no, more) => (await checkStyles(engine(no, more), [{ url: 'a', text: css }], 63)).found;
 
@@ -65,6 +65,14 @@ test('says nothing about a gap that has nothing to separate, and finds it in a g
   assert.equal(f.kind, 'grid-gap');
 });
 
+test('is quiet about a dropped rule that is about nothing on this page', async () => {
+  let asked;
+  const e = engine([], { selectors: { 'abbr:where([title])': { ok: false, count: 0 } } });
+  const { found } = await checkStyles({ run: (f, q) => { if (!Array.isArray(q)) asked = q.selectors; return e.run(f, q); } }, [{ url: 'a', text: 'abbr:where([title]){color:red}a:is(.b,:not(.c)):hover,:focus-visible{color:red}' }], 63);
+  assert.deepEqual(found, []);
+  assert.deepEqual(asked.map(([, s]) => s), ['abbr', 'a:hover,*']);
+});
+
 test('is quiet when another rule gives the older value, also under its older name', async () => {
   let asked;
   const covered = (q) => { asked = q; return q.others.length ? 0 : 2; };
@@ -72,6 +80,9 @@ test('is quiet when another rule gives the older value, also under its older nam
   assert.deepEqual(asked, { selector: 'h1', others: ['.old h1'] });
   assert.deepEqual(await run('.a{inset:0}.a{top:0;left:0}', ['inset'], { covered }), []);
   assert.deepEqual(await run('.a{margin-inline:auto}.a{margin:0 auto}', ['margin-inline'], { covered }), []);
+  assert.deepEqual(await run('.g{gap:1rem}.g{grid-gap:1rem}', ['none'], { covered }), []);
+  assert.deepEqual(await run('.a{-webkit-appearance:none;appearance:none}', ['appearance'], { covered }), []);
+  assert.deepEqual(await run('.a{border-block:1px solid}.a{border-top:1px solid}', ['border-block'], { covered }), []);
   assert.equal((await run('.a{inset:0}.a::before{top:0}', ['inset'], { covered })).length, 1);
 });
 

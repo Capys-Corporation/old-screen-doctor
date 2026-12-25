@@ -41,6 +41,15 @@ old('many scripts with the same illness are one finding', async () => {
   assert.deepEqual(f[0].details.map((d) => d.file), ['/a.js', '/b.js', '/c.js', '/d.js']);
 });
 
+(Number(screen) < 73 ? test : test.skip)('names the next problem too, which only shows once the scripts can be read', async () => {
+  const r = await run('second');
+  assert.equal(r.proof.with, 'scripts and stand-ins');
+  assert.equal(r.proof.drew, true);
+  const f = find(r, 'missing-built-in');
+  assert.match(f.title, /Object\.fromEntries\(\)/);
+  assert.match(f.detail, /after the scripts above are translated/);
+});
+
 old('a missing built-in: blank, named, and proved with a stand-in', async () => {
   const r = await run('builtin');
   assert.equal(r.drawn, false);

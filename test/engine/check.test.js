@@ -93,7 +93,8 @@ olderThan(84)('styles: finds what is really lost and stays quiet about what has 
     assert.match(trap.evidence, /^body/);
   }
   assert.ok(!r.findings.some((f) => /^header/.test(f.evidence ?? '')), 'the older value in another rule was not seen');
-  assert.ok(!r.findings.some((f) => /^h1/.test(f.evidence ?? '') || /aspect-ratio|colour|webkit/.test(f.title)), titles.join());
+  // The page asks for the old engine's permission first, with @supports. From 66 on the answer is yes, and then the style is really missed.
+  assert.ok(!r.findings.some((f) => /^h1/.test(f.evidence ?? '') || (Number(screen) < 66 ? /aspect-ratio|colour|webkit/ : /colour|webkit/).test(f.title)), titles.join());
 });
 
 olderThan(99)('styles inside @layer are lost', async () => {

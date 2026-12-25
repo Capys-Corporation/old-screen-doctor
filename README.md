@@ -77,7 +77,7 @@ It is also an [MCP](https://modelcontextprotocol.io) server, so an assistant can
 }
 ```
 
-It has three tools: `check_page`, `check_script` (instant, no browser needed) and `list_screens`.
+It has three tools: `check_page`, `check_script` (instant, no browser needed) and `list_screens`. It opens public pages, folders and `localhost`. Other addresses on your own network are refused, unless you set `OLD_SCREEN_DOCTOR_ALLOW_PRIVATE=1` for it.
 
 ## Which TVs
 

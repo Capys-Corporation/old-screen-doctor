@@ -33,6 +33,9 @@ const OLD_LIBRARY = {
   sha256: 'ad86a4ee82b2631dab97d16736580f03108524a8040a790a6ef8b20cbd358be4',
 };
 
+/** A copy of the files closer to you: <mirror>/<build>/chrome-linux.zip. It cannot swap a file, because the fingerprint is still checked. */
+const mirror = () => process.env.OLD_SCREEN_DOCTOR_MIRROR?.replace(/\/$/, '');
+
 export const cacheDir = () => process.env.OLD_SCREEN_DOCTOR_CACHE ?? join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'old-screen-doctor');
 
 const sha256 = (buffer) => createHash('sha256').update(buffer).digest('hex');
@@ -129,12 +132,12 @@ export async function getEngine(chrome, { say } = {}) {
   if (!existsSync(join(folder, 'ready'))) {
     const temporary = `${folder}.${process.pid}.new`;
     rmSync(temporary, { recursive: true, force: true });
-    await unpackZip(await download(`${BUCKET}/${engine.build}/chrome-linux.zip`, `${temporary}.zip`, engine.sha256, say), temporary);
+    await unpackZip(await download(`${mirror() ?? BUCKET}/${engine.build}/chrome-linux.zip`, `${temporary}.zip`, engine.sha256, say), temporary);
     for (const f of ['chrome', 'chrome_sandbox', 'nacl_helper', 'chrome_crashpad_handler', 'crashpad_handler']) {
       const full = join(temporary, 'chrome-linux', f);
       if (existsSync(full)) chmodSync(full, 0o755);
     }
-    if (chrome < 64) unpackDeb(await download(OLD_LIBRARY.url, `${temporary}.deb`, OLD_LIBRARY.sha256), join(temporary, 'libraries'));
+    if (chrome < 64) unpackDeb(await download(mirror() ? `${mirror()}/${OLD_LIBRARY.url.split('/').pop()}` : OLD_LIBRARY.url, `${temporary}.deb`, OLD_LIBRARY.sha256), join(temporary, 'libraries'));
     writeFileSync(join(temporary, 'ready'), new Date().toISOString());
     if (existsSync(join(folder, 'ready'))) rmSync(temporary, { recursive: true, force: true }); // another run was first
     else { rmSync(folder, { recursive: true, force: true }); renameSync(temporary, folder); }

@@ -28,7 +28,7 @@ ol{list-style:none;margin:0;padding:0;display:grid;gap:.9rem}li{background:var(-
 </style></head><body><main>
 <p class="about">${esc(r.target)}</p><h1 class="${tone}">${esc(headline(r))}</h1>
 ${proofLine(r) ? `<p>${esc(proofLine(r))}</p>
-` : ''}<p class="about">Seen in Chromium ${r.screen.chrome}${tvs ? `, the engine of ${esc(tvs)} TVs` : ''}, at ${r.screen.width} by ${r.screen.height}.</p>
+` : ''}<p class="about">Seen in Chromium ${r.screen.chrome}${tvs ? `, the version in ${esc(tvs)} TVs` : ''}, at ${r.screen.width} by ${r.screen.height}.</p>
 <div class="screens">${picture(pictures.asIs, 'As it is.', r.drawn ? 'What the old browser shows today.' : 'What the old browser shows today: nothing.')}${pictures.translated ? picture(pictures.translated, 'After translating the files.', `Same browser, same page, only the ${r.proof.with} changed.`) : ''}</div>
 <h2>${r.findings.length ? 'What we found' : 'Nothing found'}</h2><ol>${cards}</ol>
 <h2>Not checked</h2><ul class="not">${r.notChecked.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>

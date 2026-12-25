@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, readdirSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { deflateSync, gzipSync } from 'node:zlib';
-import { SCREENS, ENGINES, pickEngine } from '../src/engines.js';
+import { SCREENS, ENGINES, getEngine, pickEngine } from '../src/engines.js';
 import { fetchOnce, isPrivateAddress, reason } from '../src/fetcher.js';
 import { decodePng, detail, isBlank } from '../src/png.js';
 import { clean, proofLine, toMarkdown, toText } from '../src/print.js';
@@ -84,6 +84,18 @@ test('chooses the engine for a TV, and the next older one when it has no exact b
   assert.throws(() => pickEngine(40), /Unknown screen/);
   assert.ok(Object.values(ENGINES).every((e) => /^[0-9a-f]{64}$/.test(e.sha256)));
   assert.ok(SCREENS.every((s) => pickEngine(s.name).chrome <= s.chrome));
+});
+
+test('refuses a browser that is not the one we checked, and leaves nothing behind', { skip: process.platform !== 'linux' }, async (t) => {
+  const s = http.createServer((q, r) => r.end('not a browser'));
+  await new Promise((ok) => s.listen(0, '127.0.0.1', ok)); t.after(() => s.close());
+  const cache = mkdtempSync(join(tmpdir(), 'osd-cache-'));
+  const keep = { ...process.env };
+  t.after(() => { process.env = keep; });
+  delete process.env.OLD_SCREEN_DOCTOR_CHROME;
+  Object.assign(process.env, { OLD_SCREEN_DOCTOR_MIRROR: `http://127.0.0.1:${s.address().port}`, OLD_SCREEN_DOCTOR_CACHE: cache });
+  await assert.rejects(getEngine(79), /not the one we checked/);
+  assert.deepEqual(readdirSync(cache), []);
 });
 
 test('translates scripts, scripts inside the page and styles, and drops old fingerprints', () => {

@@ -119,7 +119,7 @@ export async function check(target, { screen = 63, path, sandbox = true, width =
     if (blank) {
       add('blank-screen', 'likely-wrong', 'The screen stays blank',
         proof?.drew ? `Proved: with translated ${proof.name} the same page draws in the same browser.` : known ? 'The page draws nothing. The causes below were found, but translating the files did not make it draw, so there may be another cause.' : 'The page draws nothing, and no cause to do with its age was found. It may be blank in a new browser too, need a sign-in, or need longer to load.',
-        { where: main, evidence: `Only ${(seen.detail * 100).toFixed(2)}% of the picture has any detail.` });
+        { where: place.folder ? new URL(main).pathname : main, evidence: seen.detail ? `Only ${(seen.detail * 100).toFixed(3)}% of the picture has any detail.` : 'The whole picture is one plain colour or a soft fade.' });
     }
     const next = [...seen.files.keys()].some((u) => u.includes('/_next/'));
     const hint = buildHint(chrome, next);
@@ -164,7 +164,7 @@ export async function check(target, { screen = 63, path, sandbox = true, width =
     if (styles.unreadable.length) add('style-unreadable', 'note', 'A style file has a mistake in it', styles.unreadable[0].message, { where: short(styles.unreadable[0].url, main) });
 
     if (!blank && text?.small) {
-      add('small-text', 'please-check', 'Some text is small for a couch', `${text.small} of ${text.all} pieces of text are under ${smallest} pixels, the smallest size in LG's guide for TVs. The smallest is ${Math.round(text.least)} pixels.`, { where: main, evidence: text.samples.map(([size, t]) => `${Math.round(size)} px: ${t}`).join(' · '), howToFix: 'Make text larger on wide screens that are far away.' });
+      add('small-text', 'please-check', 'Some text is small for a couch', `${text.small} of ${text.all} pieces of text are under ${smallest} pixels, the smallest size in LG's guide for TVs. The smallest is ${Math.round(text.least)} pixels.`, { where: place.folder ? new URL(main).pathname : main, evidence: text.samples.map(([size, t]) => `${Math.round(size)} px: ${t}`).join(' · '), howToFix: 'Make text larger on wide screens that are far away.' });
     }
     const own = seen.failed.filter((f) => !/favicon/.test(f.url));
     // Without its own scripts and styles we did not see the page that visitors see.

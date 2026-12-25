@@ -4,22 +4,21 @@
 
 old-screen-doctor opens your page in the same Chromium version that an old TV was sold with, and tells you which file and line it could not read. Then it translates your files and looks again. When the translated page draws, it says the cause is proved. When it does not, it says that too.
 
-![The same page before and after: a black screen, then the page](docs/before-after.jpg)
+![Two TVs with the same page: black as it is, and drawn once the script was translated](docs/before-after.jpg)
 
 ```text
-$ npx github:Capys-Corporation/old-screen-doctor check ./dist --screen "Samsung 2019"
+$ npx github:Capys-Corporation/old-screen-doctor check examples/bakery --screen "Samsung 2019"
 
 The screen stays blank, and the cause is proved.
+Proof: with translated scripts, the page draws and the script fault is gone, in the same browser.
 
-LIKELY WRONG  The screen stays blank
-  Proved: with translated scripts the same page draws in the same browser.
-
-LIKELY WRONG  /app.js cannot be read, so none of it runs
-  It uses optional chaining (?.), understood from Chrome 80, nullish coalescing (??), understood
-  from Chrome 80.
-  at  /app.js:3:14
-      const line = shop.hours?.monday ?? 'closed';
-  fix Set the target of your build tool to chrome63 [...]
+LIKELY WRONG  /menu.js cannot be read, so none of it runs
+  It uses optional chaining (?.) (new in Chrome 80).
+  at  /menu.js:12:64
+      …st row = (item) => `<li><span>${item.name}</span>${item.oven?.hot ? '<span class="hot">…
+  fix Set the target of your build tool to chrome63 (for example Vite "build.target", esbuild
+      "--target", Babel "targets") and check that it also translates the packages in
+      node_modules.
 ```
 
 It is free, needs no account, uses no AI service, and sends us nothing.
@@ -36,7 +35,7 @@ It is free, needs no account, uses no AI service, and sends us nothing.
 
 ## Use it
 
-You need Linux on a 64-bit Intel or AMD computer and [Node.js](https://nodejs.org) 22.15 or newer. On Windows use [WSL](https://learn.microsoft.com/windows/wsl/install). On first use it downloads the old browser, about 100 MB, and checks its fingerprint before opening it.
+You need Linux on a 64-bit Intel or AMD computer and [Node.js](https://nodejs.org) 22.15 or newer. On Windows use [WSL](https://learn.microsoft.com/windows/wsl/install). On first use it downloads the old browser, about 100 MB (165 MB for the newest one), and checks its fingerprint before opening it. If you keep your own copies, set `OLD_SCREEN_DOCTOR_MIRROR` to their address.
 
 ### On the command line
 
@@ -45,7 +44,7 @@ npx github:Capys-Corporation/old-screen-doctor check ./dist
 npx github:Capys-Corporation/old-screen-doctor check https://your-site.example --screen "LG 2021" --report report
 ```
 
-`--report` writes a page with the pictures and every finding. `--help` shows the rest. The exit code is 0 when nothing is likely wrong, 1 when something is, and 2 when it could not check, for example because part of the page did not arrive.
+`--report` writes [a page with the pictures and every finding](docs/report.jpg). `--help` shows the rest. The exit code is 0 when nothing is likely wrong, 1 when something is, and 2 when it could not check, for example because part of the page did not arrive.
 
 ### In a GitHub workflow
 

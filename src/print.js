@@ -24,7 +24,7 @@ export function proofLine(r) {
 export function toText(r, { colour = false, width = 96 } = {}) {
   const p = paint(colour);
   const mark = { 'likely-wrong': p.red('LIKELY WRONG'), 'please-check': p.yellow('PLEASE CHECK'), note: p.blue('NOTE') };
-  const like = r.screen.likeTvs.length ? ` (the engine of ${r.screen.likeTvs.join(' and ')} TVs)` : '';
+  const like = r.screen.likeTvs.length ? ` (the version in ${r.screen.likeTvs.join(' and ')} TVs)` : '';
   const out = ['', p.bold(clean(r.target)), p.dim(`Chromium ${r.screen.chrome}${like}, ${r.screen.width}x${r.screen.height}`), '', (r.summary.likelyWrong ? p.red : r.summary.pleaseCheck ? p.yellow : p.green)(headline(r)), ...(proofLine(r) ? [proofLine(r)] : []), ''];
   for (const f of r.findings) {
     out.push(`${mark[f.level]}  ${p.bold(clean(f.title))}`, `  ${wrap(clean(f.detail), width - 2, '  ')}`);
@@ -41,7 +41,7 @@ export function toMarkdown(r) {
   const safe = (s) => clean(s).replace(/[\\`*_{}[\]<>|#@!]/g, '\\$&').replace(/\n/g, ' ');
   const code = (s) => `\`${clean(s).replace(/[`\n|]/g, ' ').slice(0, 160)}\``;
   const word = { 'likely-wrong': 'Likely wrong', 'please-check': 'Please check', note: 'Note' };
-  return [`### ${safe(headline(r))}`, '', ...(proofLine(r) ? [safe(proofLine(r)), ''] : []), `${safe(r.target)} in Chromium ${r.screen.chrome}${r.screen.likeTvs.length ? `, the engine of ${r.screen.likeTvs.join(' and ')} TVs` : ''}`, '',
+  return [`### ${safe(headline(r))}`, '', ...(proofLine(r) ? [safe(proofLine(r)), ''] : []), `${safe(r.target)} in Chromium ${r.screen.chrome}${r.screen.likeTvs.length ? `, the version in ${r.screen.likeTvs.join(' and ')} TVs` : ''}`, '',
     ...(r.findings.length ? ['| | What | Where | How to fix |', '|---|---|---|---|', ...r.findings.map((f) => `| ${word[f.level]} | **${safe(f.title)}** ${safe(f.detail)} | ${f.where ? code(f.where) : ''} | ${f.howToFix ? safe(f.howToFix) : ''} |`), ''] : []),
     '<details><summary>Not checked</summary>', '', ...r.notChecked.map((n) => `- ${safe(n)}`), '', '</details>', ''].join('\n');
 }
